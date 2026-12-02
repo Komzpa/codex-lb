@@ -2750,6 +2750,7 @@ class _StreamingRetryMixin:
                                 permanent_account_rejection_replay = False
                                 if (
                                     resilience.deterministic_failover_enabled
+                                    and not settlement.downstream_visible
                                     and code == "token_revoked"
                                     and attempt < max_attempts - 1
                                 ):

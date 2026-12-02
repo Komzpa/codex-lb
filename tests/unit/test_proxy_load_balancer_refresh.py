@@ -33,6 +33,7 @@ from app.db.models import (
 from app.modules.accounts.repository import AccountsRepository
 from app.modules.api_keys.repository import ApiKeysRepository
 from app.modules.api_keys.service import ApiKeyData
+from app.modules.proxy._load_balancer.quarantine import quarantine_permanent_failure
 from app.modules.proxy._service.support import _http_bridge_session_supports_service_tier
 from app.modules.proxy.account_cache import (
     clear_account_routing_unavailable,
@@ -351,6 +352,39 @@ async def _repo_factory(
         api_keys=StubApiKeysRepository(),
         additional_usage=additional_usage_repo or StubAdditionalUsageRepository(),
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("status", "should_quarantine"),
+    [
+        (AccountStatus.ACTIVE, True),
+        (AccountStatus.REAUTH_REQUIRED, True),
+        (AccountStatus.PAUSED, False),
+        (AccountStatus.RATE_LIMITED, False),
+    ],
+)
+async def test_permanent_routing_quarantine_preserves_non_routable_lifecycle(status, should_quarantine) -> None:
+    account = _make_account("acc-quarantine")
+    account.status = status
+    account.deactivation_reason = "Existing reason"
+    accounts = StubAccountsRepository([account])
+    balancer = LoadBalancer(
+        lambda: _repo_factory(accounts, StubUsageRepository({}, {}), StubStickySessionsRepository())
+    )
+
+    try:
+        assert await quarantine_permanent_failure(balancer, account, "token_revoked") is should_quarantine
+        assert account.status is status
+        assert is_account_routing_unavailable(account.id) is should_quarantine
+        if should_quarantine:
+            assert len(accounts.status_updates) == 1
+            assert account.deactivation_reason == "Authentication token revoked - re-login required"
+        else:
+            assert not accounts.status_updates
+            assert account.deactivation_reason == "Existing reason"
+    finally:
+        clear_account_routing_unavailable(account.id)
 
 
 @pytest.mark.asyncio
