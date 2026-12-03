@@ -21,16 +21,17 @@ migration commits fails on every settings read. The chart's migration Job is a `
 it runs before Helm updates the application pods. Plan a maintenance window. If the release still
 uses a chart older than 1.13.0, first complete the [1.24.x workload cutover](https://github.com/Soju06/codex-lb/blob/main/deploy/helm/codex-lb/README.md#from-chart-versions-older-than-1130).
 The following example uses the release and StatefulSet names from the install command above.
-Run it in the release namespace. For a custom chart fullname, use the installed application's
-StatefulSet name.
+Run it in the release namespace. Set `release` to the Helm release name and `workload` to the
+installed application's StatefulSet name if they differ from the example.
 
 Record the replica count, scale down the application, then list its remaining pods:
 
 ```bash
+release=codex-lb
 workload=codex-lb-workload
 replicas=$(kubectl get statefulset "$workload" -o jsonpath='{.spec.replicas}')
 kubectl scale statefulset "$workload" --replicas=0
-kubectl get pods -l 'app.kubernetes.io/instance=codex-lb,codex-lb.soju.dev/traffic=workload'
+kubectl get pods -l "app.kubernetes.io/instance=$release,codex-lb.soju.dev/traffic=workload"
 ```
 
 Wait until the pod list is empty, including terminating pods. Keep PostgreSQL running. If another
