@@ -2,20 +2,28 @@
 
 ### Requirement: Unfiltered request-log filter options avoid full DISTINCT passes
 
-When `GET /api/request-logs/options` is requested without user-supplied filters, each facet (account ids, model/reasoning-effort pairs, api-key ids, status/error-code pairs) MUST be computed with loose-index-scan probes bounded by the facet's distinct-value count, not by the size of `request_logs`. Each successor probe over api-key ids, model/reasoning-effort pairs and status/error-code pairs MUST be served by an index whose predicate excludes soft-deleted rows (`deleted_at IS NULL`), so probe cost is independent of the number of soft-deleted rows sharing a value. The returned option sets, their ordering, and the soft-delete/status-facet semantics MUST be identical to the unbounded `DISTINCT` results.
+For unfiltered `GET /api/request-logs/options`, each facet MUST probe ordered distinct values using indexes. Eligibility MUST respect visibility and status predicates. Results MUST match unbounded `DISTINCT`, including ordering and NULLs. On PostgreSQL, seed and successor probes for API keys, model/reasoning-effort pairs and status/error-code pairs MUST use indexes restricted to live rows (`deleted_at IS NULL`).
 
 #### Scenario: Unfiltered facets return identical option sets via bounded probes
 
-- **GIVEN** request logs spanning multiple accounts, models with and without reasoning effort, api keys, and statuses with and without error codes
+- **GIVEN** request logs spanning multiple accounts, models with and without reasoning effort, API keys, and statuses with and without error codes
 - **WHEN** the options endpoint is called with no filters
-- **THEN** each facet MUST be produced by per-distinct-value index probes (recursive skip scan) rather than a full `DISTINCT` pass
+- **THEN** each facet MUST advance through indexed distinct values rather than a full `DISTINCT` pass
 - **AND** the response MUST equal the legacy `DISTINCT` results, including `(value, NULL)` pairs and ordering
+
+#### Scenario: SQLite facet traversal does not require planner statistics
+
+- **GIVEN** SQLite request logs with many repeated visible rows, the standard facet indexes, and no planner statistics
+- **WHEN** the unfiltered options endpoint is called
+- **THEN** facet traversal MUST use the facet's ordered values and equality-constrained eligibility checks
+- **AND** adding duplicate visible rows MUST NOT cause each recursive step to rescan the entire live-row cohort
 
 #### Scenario: Soft-deleted rows stay excluded from skip-scanned facets
 
-- **GIVEN** request-log rows with `deleted_at` set
-- **WHEN** the options endpoint is called with no filters
-- **THEN** values appearing only on soft-deleted rows MUST NOT appear in any facet
+- **GIVEN** request-log values present only in rows with `deleted_at` set or an unsupported status
+- **WHEN** the options endpoint is called without filters
+- **THEN** those values MUST NOT be returned
+- **AND** a value shared by visible and invisible rows MUST be returned exactly once when a visible row qualifies
 
 #### Scenario: Soft-deleted cohorts do not lengthen facet probes
 
@@ -27,5 +35,5 @@ When `GET /api/request-logs/options` is requested without user-supplied filters,
 
 #### Scenario: Filtered requests keep bounded DISTINCT semantics
 
-- **WHEN** the options endpoint is called with any user filter (`since`, `until`, account, api-key, model, or reasoning-effort constraints)
+- **WHEN** the options endpoint receives user filters such as time bounds, account, API-key, model, or reasoning-effort constraints
 - **THEN** the facets MUST apply those filters with unchanged semantics and results
