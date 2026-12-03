@@ -67,10 +67,13 @@ docker exec -it codex-lb python -m app.cli admin disable-provider <provider-id>
 docker exec -it codex-lb python -m app.cli admin reset-login-policy --yes
 
 # --- Kubernetes / Helm ---
-kubectl exec -it deploy/codex-lb -- python -m app.cli admin reset-password <username>
-kubectl exec -it deploy/codex-lb -- python -m app.cli admin local-login enable
-kubectl exec -it deploy/codex-lb -- python -m app.cli admin disable-provider <provider-id>
-kubectl exec -it deploy/codex-lb -- python -m app.cli admin reset-login-policy --yes
+# Run in the release namespace. For a custom install, get the application
+# StatefulSet name from "kubectl get statefulsets" and set workload accordingly.
+workload=codex-lb-workload
+kubectl exec -it "statefulset/$workload" -c codex-lb -- python -m app.cli admin reset-password <username>
+kubectl exec -it "statefulset/$workload" -c codex-lb -- python -m app.cli admin local-login enable
+kubectl exec -it "statefulset/$workload" -c codex-lb -- python -m app.cli admin disable-provider <provider-id>
+kubectl exec -it "statefulset/$workload" -c codex-lb -- python -m app.cli admin reset-login-policy --yes
 
 # --- From a source checkout ---
 uv run codex-lb admin local-login enable
