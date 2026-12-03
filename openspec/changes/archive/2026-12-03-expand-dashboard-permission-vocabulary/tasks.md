@@ -28,5 +28,5 @@
 
 ## 5. Follow-ups (not in this change)
 
-- [ ] 5.1 When `restrict-guest-audit-log-access` is archived, add a delta switching "Security audit reads require an admin principal" to `permission_required` / `audit:read`.
-- [ ] 5.2 PR-0a-2 `restrict-guest-sensitive-surfaces`: guest exposure reductions and `guest_session_generation` (PLAN §6).
+- [x] 5.1 After the audit-read restriction was archived, added a delta switching "Security audit reads require an admin principal" to `permission_required` / `audit:read`.
+The separate [restrict-guest-sensitive-surfaces change](../../restrict-guest-sensitive-surfaces/tasks.md) tracks guest exposure reductions and `guest_session_generation`.

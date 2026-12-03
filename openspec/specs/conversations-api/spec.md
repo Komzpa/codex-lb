@@ -3,7 +3,9 @@
 ## Purpose
 
 Normative contract for the `/api/conversations` listing and `/api/conversations/{id}` detail endpoints. Conversations are a **derived view** over `request_logs` grouped by `conversation_id` — there is no stored conversation entity. This capability pins the membership, windowing, and timestamp semantics for that derived view.
+
 ## Requirements
+
 ### Requirement: Conversations qualify by any in-window request
 
 The `/api/conversations` listing endpoint SHALL treat a conversation as belonging to a `since` time window when at least one of its `request_logs` rows has `requested_at >= since`. A conversation that started before the window but has any request inside the window MUST be included. A conversation whose every row predates `since` MUST be excluded. The endpoint MUST NOT use the conversation's earliest request timestamp as a membership gate.
@@ -119,28 +121,29 @@ all eligible rows for that conversation, including rows older than `since`.
 
 ### Requirement: Conversation list and detail routes require an admin principal
 
-The `/api/conversations` collection aliases and `/api/conversations/{id}` detail route MUST require an `admin` dashboard
-principal before reading conversation data. A non-admin principal MUST receive
-HTTP 403 with error code `admin_access_required`; the route MUST NOT return a
-conversation payload. Admin requests SHALL retain all existing membership,
-windowing, timestamp, aggregation, pagination, and response-schema behavior.
+The `/api/conversations` collection aliases and `/api/conversations/{id}` detail route MUST require the
+`conversations:read` dashboard permission before reading conversation data; among the built-in roles only
+`admin` holds it. A principal without that permission MUST receive HTTP 403 with error code
+`permission_required` and `param` `conversations:read`; the route MUST NOT return a conversation payload.
+Admin requests SHALL retain all existing membership, windowing, timestamp, aggregation, pagination, and
+response-schema behavior.
 
 #### Scenario: Guest collection access is denied
 
 - **WHEN** a guest principal requests `/api/conversations` or `/api/conversations/`
-- **THEN** the system returns HTTP 403 with error code `admin_access_required`
+- **THEN** the system returns HTTP 403 with error code `permission_required` and `param` `conversations:read`
 - **AND** no conversation list is returned
 
 #### Scenario: Guest detail access is denied
 
 - **WHEN** a guest principal requests `/api/conversations/{id}`
-- **THEN** the system returns HTTP 403 with error code `admin_access_required`
+- **THEN** the system returns HTTP 403 with error code `permission_required` and `param` `conversations:read`
 - **AND** no conversation detail is returned
 
 #### Scenario: Admin conversation access is unchanged
 
-- **WHEN** an admin principal requests a collection or detail route
-- **THEN** the existing conversation response is returned
+- **WHEN** an admin principal requests a conversation list or detail route
+- **THEN** the request succeeds with the existing conversation response contract
 
 ### Requirement: Conversations endpoint accepts a server-authoritative timeframe parameter
 
@@ -201,4 +204,3 @@ The `/api/conversations` endpoint SHALL reject any request that supplies both `t
 
 - **WHEN** the operator requests `GET /api/conversations` with neither `timeframe` nor `since`
 - **THEN** the effective window is `utcnow() - 30 days`, matching the pre-existing default
-
