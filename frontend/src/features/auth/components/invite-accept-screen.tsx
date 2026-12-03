@@ -145,6 +145,7 @@ export function InviteAcceptScreen({ token }: InviteAcceptScreenProps) {
             invite={phase.invite}
             onAccepted={() => navigate("/", { replace: true })}
             onAlreadySignedIn={handleAlreadySignedIn}
+            onExpired={() => setPhase({ kind: "expired" })}
           />
         ) : null}
       </div>
@@ -157,11 +158,12 @@ type InviteFormProps = {
   invite: InviteDescription;
   onAccepted: () => void;
   onAlreadySignedIn: () => Promise<void>;
+  onExpired: () => void;
 };
 
 type InviteFieldName = "username" | "displayName" | "password" | "confirmPassword";
 
-function InviteForm({ token, invite, onAccepted, onAlreadySignedIn }: InviteFormProps) {
+function InviteForm({ token, invite, onAccepted, onAlreadySignedIn, onExpired }: InviteFormProps) {
   const { t } = useTranslation();
   const acceptInvite = useAuthStore((state) => state.acceptInvite);
   const form = useForm<InviteFormValues>({
@@ -189,7 +191,7 @@ function InviteForm({ token, invite, onAccepted, onAlreadySignedIn }: InviteForm
       } else if (caught instanceof ApiError && caught.code === "username_locked") {
         form.setError("username", { message: getErrorMessage(caught) });
       } else if (caught instanceof ApiError && caught.status === 404) {
-        form.setError("root", { message: t("auth.invite.expired") });
+        onExpired();
       } else {
         form.setError("root", { message: getErrorMessage(caught) });
       }

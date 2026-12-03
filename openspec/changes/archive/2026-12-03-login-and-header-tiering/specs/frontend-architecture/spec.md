@@ -54,7 +54,7 @@ The invite screen SHALL look up the token before accepting it, apply the returne
 
 #### Scenario: Dead link
 
-- **WHEN** a visitor opens an expired, consumed, revoked or unknown invite link
+- **WHEN** checking or accepting an invite returns HTTP 404 because the link expired, was consumed or revoked, or is unknown
 - **THEN** the screen shows only the single expiry message
 - **AND** no role, inviter, form or retry control is rendered
 
