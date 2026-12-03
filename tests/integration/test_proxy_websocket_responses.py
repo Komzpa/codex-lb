@@ -5767,6 +5767,7 @@ def test_backend_responses_websocket_trims_replayed_tool_call_items_with_previou
 
 
 def test_v1_responses_websocket_forwards_previous_response_id(app_instance, monkeypatch):
+    monkeypatch.setattr(proxy_module.get_settings(), "thread_cache_identity_mode", "isolated")
     fake_upstream = _FakeUpstreamWebSocket(
         [
             _FakeUpstreamMessage(
@@ -5789,7 +5790,7 @@ def test_v1_responses_websocket_forwards_previous_response_id(app_instance, monk
 
     class _FakeSettingsCache:
         async def get(self):
-            return _websocket_settings()
+            return _websocket_settings(thread_cache_identity_mode="isolated")
 
     async def allow_firewall(_websocket):
         return None
@@ -5833,6 +5834,7 @@ def test_v1_responses_websocket_forwards_previous_response_id(app_instance, monk
         "model": "gpt-5.4",
         "input": "continue",
         "previous_response_id": "resp_prev_v1_123",
+        "prompt_cache_key": "client-cache-key",
         "stream": True,
     }
 
@@ -5855,6 +5857,7 @@ def test_v1_responses_websocket_forwards_previous_response_id(app_instance, monk
                 "store": False,
                 "include": [],
                 "previous_response_id": "resp_prev_v1_123",
+                "prompt_cache_key": "client-cache-key",
                 "type": "response.create",
             }
         ],

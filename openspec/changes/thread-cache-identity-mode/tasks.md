@@ -68,10 +68,10 @@
       the direct WebSocket surface is a deliberate spec update rather than a
       silent drift.
 
-## 6. Deferred
+## 6. Additional transport coverage
 
-- [ ] 6.1 Extend `isolated` to the HTTP session bridge, which is enabled by
-      default and serializes its request text before account selection.
+- [x] 6.1 Scope the HTTP session bridge frame at send time using the selected
+      account. Keep the stored request text account-neutral for replay.
 - [ ] 6.2 Extend `isolated` to the direct downstream WebSocket surface, whose
       relayed frame text doubles as the dispatch-owner and replay key.
 
