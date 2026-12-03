@@ -4,6 +4,12 @@ Once people arrive through a company login, the local password form stops being 
 
 How identities from a reverse proxy become accounts is described once, in [Authentication](authentication.md#accounts-behind-the-proxy); this page does not repeat it.
 
+## Connect a company identity provider
+
+In **Settings → Organisation settings → Company sign-in**, choose **Connect company sign-in**. Register the callback URL shown in the wizard with your OpenID Connect provider, enter the connection settings, and save. Choose **Run test sign-in**. The administrator who completes the test can enable company sign-in within ten minutes. Keep a qualifying emergency account available as described below.
+
+To provision and disable accounts through SCIM, first connect company sign-in. Under **Automatic account management**, copy the SCIM address and issue a token for your identity provider. Configure the provider with that address and token. If you want a provisioned account and a subsequent company sign-in to use the same identity, check the e-mail matching setting in the company sign-in card.
+
 ## Local sign-in policy
 
 The dashboard's local sign-in policy decides who may still use a password once a company login exists. It lives in the database (Settings → Organisation settings → local sign-in), has no environment variable, and defaults to the behaviour every install has today.
@@ -105,10 +111,6 @@ Notes that matter in the middle of an incident:
 
    A policy that still has a working door is never touched, so this is not a way to relax one; if you want it open regardless, run `admin local-login enable` yourself. The install-wide two-factor requirement is left as configured, so if the install requires two-factor the account is sent straight back to enrolment on its next sign-in. Then, in this order: **enrol a fresh authenticator, and only then re-tighten the policy** from Settings → Organisation settings. Until it enrols, the account is designated but no longer qualifying, and the dashboard refuses to tighten the policy anyway.
 
-## What is not here yet
-
-Native OIDC (the "Continue with your provider" button, the connection wizard and its test sign-in) and SCIM provisioning are later phases. Until they ship, a company login means the reverse-proxy route above.
-
 ---
 
-*Specs: [admin-auth](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/admin-auth) · [identity-providers](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/identity-providers) · [dashboard-users](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/dashboard-users)*
+*Specifications are maintained in [admin-auth](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/admin-auth), [OIDC sign-in](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/oidc-provider-backend/specs), [SCIM provisioning](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/scim-v2-users/specs/scim-provisioning), and [local sign-in and recovery](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/local-login-policy-and-break-glass/specs).*

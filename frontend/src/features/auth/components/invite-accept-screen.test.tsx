@@ -102,6 +102,25 @@ describe("InviteAcceptScreen", () => {
     expect(accept).not.toHaveBeenCalled();
   });
 
+  it("discards the form when an invite expires between lookup and acceptance", async () => {
+    const user = userEvent.setup();
+    server.use(
+      http.post("/api/dashboard-auth/invite/accept", () =>
+        HttpResponse.json({ error: { code: "invite_not_found", message: "Invite unavailable" } }, { status: 404 }),
+      ),
+    );
+    renderWithProviders(<InviteAcceptScreen token={MOCK_INVITE_TOKEN} />);
+    expect(await screen.findByText("admin invited you to join as Operator.")).toBeInTheDocument();
+
+    await fillPasswords(user);
+
+    expect(
+      await screen.findByText("This invite has expired. Ask the person who invited you for a new link."),
+    ).toBeInTheDocument();
+    expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
+    expect(screen.queryByText("admin invited you to join as Operator.")).not.toBeInTheDocument();
+  });
+
   it("shows the single expiry message for a 404 and nothing else", async () => {
     renderWithProviders(<InviteAcceptScreen token="stale-token" />);
 

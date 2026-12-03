@@ -18,29 +18,43 @@ Open [localhost:2455](http://localhost:2455) → Add account → Done.
 `totp_secret_encrypted` and `totp_last_verified_step`; every earlier release maps those columns and
 loads the settings row as one entity, so a pod of an earlier release that is still serving when the
 migration commits fails on every settings read. The chart's migration Job is a `pre-upgrade` hook, so
-it runs *before* the new pods roll and therefore before the old ones drain: an ordinary
-`helm upgrade` leaves that window open. Close it in one of these ways:
+it runs before Helm updates the application pods. Plan a maintenance window. If the release still
+uses a chart older than 1.13.0, first complete the [1.24.x workload cutover](https://github.com/Soju06/codex-lb/blob/main/deploy/helm/codex-lb/README.md#from-chart-versions-older-than-1130).
+The following example uses the release and StatefulSet names from the install command above.
+Run it in the release namespace. Set `release` to the Helm release name and `workload` to the
+installed application's StatefulSet name if they differ from the example.
+
+Record the replica count, scale down the application, then list its remaining pods:
 
 ```bash
-# Scale to zero, upgrade, scale back up.
-kubectl scale deploy/codex-lb --replicas=0
-helm upgrade codex-lb oci://ghcr.io/soju06/charts/codex-lb
+release=codex-lb
+workload=codex-lb-workload
+replicas=$(kubectl get statefulset "$workload" -o jsonpath='{.spec.replicas}')
+kubectl scale statefulset "$workload" --replicas=0
+kubectl get pods -l "app.kubernetes.io/instance=$release,codex-lb.soju.dev/traffic=workload"
 ```
 
-or run the migration by hand after the old colour is stopped
-(`--set migration.enabled=false`, then `kubectl run ... python -m app.db.migrate upgrade`), or stop
-the old colour of a blue/green pair before the upgrade. There is no supported window in which a pod
-of an earlier release runs against the post-drop schema.
+Wait until the pod list is empty, including terminating pods. Keep PostgreSQL running. If another
+release or a blue/green deployment shares this database, stop its old application pods too.
+Once they have all exited, run the planned Helm upgrade with the release's values. After the
+migration succeeds and the StatefulSet references the new image, restore the desired count if
+the workload is still at zero, then check readiness:
+
+```bash
+kubectl scale statefulset "$workload" --replicas="$replicas" --current-replicas=0
+kubectl rollout status statefulset/"$workload"
+```
+
+If Helm has already restored the replicas, skip the scale command and run the rollout check.
 
 The upgrade says this itself, so this page is not the only warning: whenever the drop is about to run
 on a database that carries data, it logs one warning naming the drain requirement. It cannot see a
 *running* old replica — nothing reports one — so the order above is yours to enforce.
 
-**Skipping releases is fine; skipping the stop is not.** The revision that drops the columns descends
+**Database migration order.** The revision that drops the columns descends
 from the one that copied the credentials onto the account rows, so a database last migrated by any
-older release reaches head in a single `helm upgrade` (or `python -m app.db.migrate upgrade head`)
-with those credentials intact. Nothing refuses the jump and no intermediate upgrade is needed — the
-only ordering requirement on this page is the one above.
+older release can apply the Alembic chain in one run with those credentials intact. The Helm chart
+cutover prerequisite above applies independently of the database revision.
 
 **Rollback is supported to the immediately previous release only.** Its downgrade re-creates the
 three columns and re-fills them from the bootstrap account, which the previous release ignores (it

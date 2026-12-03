@@ -639,30 +639,13 @@ async def test_non_streaming_http_request_is_covered_by_the_same_chokepoint(loop
     assert json.loads(loopback[0].body)["input"][0]["content"][0]["text"] == _isolated().scope_line
 
 
-def test_isolated_coverage_boundary_is_the_core_upstream_client() -> None:
-    """Pin which egress paths thread the identity, so the gap cannot drift silently.
-
-    ``stream_responses``/``compact_responses`` in the core upstream client are
-    the covered chokepoints. The HTTP session bridge and the direct downstream
-    WebSocket surface are NOT covered yet: both serialize the request text
-    before an account is chosen and treat that text as a dispatch-owner and
-    replay key. If a later change wires either one, this test should be updated
-    deliberately rather than discovered by an operator.
-    """
+def test_core_upstream_entry_points_accept_thread_cache_identity() -> None:
     import inspect
 
     from app.core.clients import proxy as core
 
     for entry in (core.stream_responses, core.compact_responses):
         assert "thread_cache_identity" in inspect.signature(entry).parameters, entry.__name__
-
-    from app.modules.proxy._service.http_bridge import streaming as bridge
-
-    bridge_source = inspect.getsource(bridge)
-    assert "thread_cache_identity" not in bridge_source, (
-        "The HTTP session bridge now references the thread cache identity. "
-        "If that is intentional, extend the spec's coverage statement and this test."
-    )
 
 
 # --------------------------------------------------------------------------
@@ -849,17 +832,31 @@ def test_the_websocket_rejection_http_fallback_rescopes_its_headers() -> None:
     assert "scope_session_headers(" in fallback
 
 
-def test_the_http_session_bridge_scopes_the_frame_it_sends() -> None:
-    """The bridge dispatches response.create itself.
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["shared", "isolated"])
+async def test_http_session_bridge_sends_with_account_cache_identity(monkeypatch, mode: str) -> None:
+    from types import SimpleNamespace
 
-    If it does not scope, a thread served partly by the bridge and partly by
-    the per-turn bypass alternates identities turn by turn.
-    """
+    from app.modules.proxy._service.support import _WebSocketRequestState
 
-    source = (Path(request_submit_module.__file__)).read_text()
-    assert "_text_with_thread_cache_identity(" in source
-    send = source[source.index("async def _send_http_bridge_request_text_with_archive_id") :]
-    assert "_text_with_thread_cache_identity(" in send[: send.index("# Operation metadata")]
+    monkeypatch.setattr(get_settings(), "thread_cache_identity_mode", mode)
+    upstream = AsyncMock()
+    session = SimpleNamespace(
+        account=SimpleNamespace(id=_ACCOUNT_A), upstream=upstream, upstream_reader_wakeup=asyncio.Event()
+    )
+    original = json.dumps({"type": "response.create", "prompt_cache_key": "client-key", "input": []})
+    state = _WebSocketRequestState("req", "gpt-5.4", None, None, None, 0, request_text=original)
+
+    await request_submit_module._send_http_bridge_request_text_with_archive_id(cast(Any, session), state, original)
+
+    frame = json.loads(upstream.send_text.await_args.args[0])
+    if mode == "isolated":
+        assert frame["prompt_cache_key"] != "client-key"
+        assert frame["input"][0]["content"][0]["text"] == _isolated().scope_line
+    else:
+        assert frame["prompt_cache_key"] == "client-key"
+        assert frame["input"] == []
+    assert state.request_text == original
 
 
 def test_the_bridge_never_writes_the_scoped_text_back_into_request_state() -> None:

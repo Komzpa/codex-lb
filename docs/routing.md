@@ -42,6 +42,15 @@ These are two different mechanisms:
 
 If a thread's owner account becomes unavailable, requests that still require that owner can fail with `No available accounts` even though the rest of the pool is healthy. Starting a fresh thread (no continuation state) routes normally.
 
+### Thread cache identity
+
+`CODEX_LB_THREAD_CACHE_IDENTITY_MODE` defaults to `shared`. With `isolated`,
+codex-lb scopes the outgoing prompt cache key and prompt prefix to the selected
+account for Responses requests sent through the core client and for frames sent
+by the HTTP session bridge. A client that connects directly over WebSocket to
+`/v1/responses` or `/backend-api/codex/responses` still uses the shared cache
+identity. To use account-scoped cache keys, send the request over HTTP.
+
 ### Primary vs secondary quota, used vs remaining
 
 - **Primary quota** is the short **5-hour** usage window.
