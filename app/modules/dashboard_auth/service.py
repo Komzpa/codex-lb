@@ -376,6 +376,11 @@ def is_local_password_session(state: DashboardSessionState) -> bool:
     return state.password_verified and state.auth_method == AUTH_METHOD_PASSWORD
 
 
+def admits_password_fallback(state: DashboardSessionState, user: DashboardUser, policy: str) -> bool:
+    """The trusted-header fallback requires a local password session and an account admitted by the policy."""
+    return is_local_password_session(state) and local_login_admits(user, policy)
+
+
 class StepUpCookieStore:
     """The ``codex_lb_step_up`` cookie: a step-up for principals without a session cookie.
 

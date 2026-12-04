@@ -106,6 +106,7 @@ from app.modules.dashboard_auth.service import (
     TotpNotConfiguredError,
     TotpVerificationRequiredError,
     UsernameRequiredError,
+    admits_password_fallback,
     assignable_role_ids,
     get_dashboard_session_store,
     get_guest_password_rate_limiter,
@@ -118,7 +119,6 @@ from app.modules.dashboard_auth.service import (
     get_step_up_cookie_store,
     get_totp_rate_limiter,
     hash_password,
-    is_local_password_session,
     log_login_failed,
     session_clock,
     session_user,
@@ -128,7 +128,6 @@ from app.modules.dashboard_roles.service import resolve_role_grants
 from app.modules.dashboard_users.api import mapped_user_errors
 from app.modules.dashboard_users.break_glass import (
     LastBreakGlassProtectedError,
-    local_login_admits,
 )
 from app.modules.dashboard_users.credentials import CredentialRequiredError
 from app.modules.dashboard_users.schemas import ProfileUpdateRequest
@@ -279,11 +278,8 @@ async def _decorate_session_response(
     # local login policy admits the account -- the same call the session gate
     # makes, so ``password_session_active`` never advertises a fallback the
     # gate would refuse.
-    fallback_admitted = resolved is None or (
-        # An OIDC session is not the local fallback (it is the very thing the
-        # policy closes the local door against), so it never reports one.
-        is_local_password_session(resolved.state)
-        and local_login_admits(resolved.user, (await get_settings_cache().get()).local_login_policy)
+    fallback_admitted = resolved is not None and admits_password_fallback(
+        resolved.state, resolved.user, (await get_settings_cache().get()).local_login_policy
     )
     fallback_authorized = fully_authorized and fallback_admitted
 
