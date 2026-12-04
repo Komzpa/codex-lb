@@ -107,6 +107,13 @@ Row actions SHALL offer only what the server honours: for active or disabled row
 
 On the `individual` tier, or whenever the session has no `user`, the header SHALL render today's Logout button unchanged. On the `team` or `enterprise` tier with a signed-in account the header SHALL instead render an avatar chip showing `username · role name` that opens a menu with: My password (opens the existing change-password dialog), My two-factor (only when the Access card would render the TOTP card — password management enabled and an active password session, regardless of the `write` alias, so a Viewer manages its own two-factor; navigates to `/settings#access`, which opens the Access card on the person's own controls where the TOTP card lives; the card also selects that tab for the TOTP card's own `#totp` anchor), Invite teammate (only when the session grants `users:manage`; navigates to `/settings#access-people`), Log out everywhere (`POST /api/dashboard-auth/logout-all`, then least-privilege reset and session refresh), and Log out. The mobile navigation sheet SHALL keep its Logout entry on every tier. The chip's accessible name SHALL be its visible text and the menu SHALL be keyboard operable. Individual-tier copy SHALL NOT contain the words user, role, SSO, SCIM, IdP or RBAC.
 
+#### Scenario: Choose an account action
+
+- **WHEN** a signed-in account opens its menu
+- **THEN** My password opens the password dialog, Log out everywhere calls `POST /api/dashboard-auth/logout-all` and refreshes the cleared session, and Log out ends the current session
+- **AND** My two-factor is available when password management is enabled and the password session is active, including for a Viewer, and opens the signed-in person’s controls at `/settings#access`
+- **AND** the invitation action requires `users:manage` and opens the People tab at `/settings#access-people`
+
 #### Scenario: Individual tier
 
 - **GIVEN** the derived tier is `individual`

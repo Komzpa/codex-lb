@@ -11,7 +11,7 @@ The system SHALL decide whether a dashboard install requires sign-in, who a sess
 - **THEN** it is served as the implicit admin with no user id
 - **AND** a remote request without guest access is refused with `bootstrap_required`
 
-#### Scenario: There is no legacy credential to consult
+#### Scenario: Authentication reads account credentials
 
 - **GIVEN** a database at head
 - **WHEN** the schema is inspected and the session dependency evaluates a request
@@ -71,7 +71,7 @@ Turning `totp_required_on_login` or `totp_required_for_admin_role` from off to o
 - **WHEN** it sends `PUT /api/settings` with `totpRequiredForAdminRole: true`, or with `totpRequiredOnLogin: true`
 - **THEN** the response is `400 invalid_totp_config` and the setting is unchanged
 
-#### Scenario: An unenrolled migrated admin no longer blocks the requirement
+#### Scenario: Enabling global two-factor with an unenrolled migrated admin
 
 - **GIVEN** the migrated `admin` account has a password and no TOTP secret, and a second admin has enrolled
 - **WHEN** the second admin sends `PUT /api/settings` with `totpRequiredOnLogin: true`
