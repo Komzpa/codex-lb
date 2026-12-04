@@ -144,6 +144,9 @@ async def test_password_account_steps_up_with_its_password(async_client: AsyncCl
     # The verification ages out like any other.
     clock.advance(301)
     assert _error(await _security_change(async_client))["code"] == "step_up_required"
+    policy = await async_client.put("/api/settings", json={"localLoginPolicy": "admins_only"})
+    assert policy.status_code == 403
+    assert _error(policy)["code"] == "step_up_required"
 
 
 @pytest.mark.asyncio

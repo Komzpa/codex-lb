@@ -2,7 +2,7 @@
 
 ### Requirement: The local password form follows the login policy
 
-The login screen SHALL read `login.localLogin` and render the local password form accordingly. Under `enabled` it renders as it does today. Under `admins_only` it SHALL be collapsed behind a link ("Sign in with a password") that reveals it in place, because the form still works for some accounts and hiding it entirely would strand them. Under `break_glass_only` it SHALL NOT render at all on `/`, and SHALL render only when the URL carries `local=1`; the screen SHALL show the active providers from `login.providers` in either case. No surface SHALL ever put the break-glass username in front of an unauthenticated client — not as a prefill, not as help text — and the remembered-username prefill SHALL keep working from `localStorage` alone, which is the person's own browser and not a server disclosure. Every surface that can render the local form — the login screen and the pending-identity screen — SHALL apply the same rule from the same value.
+The login and pending-identity screens SHALL use the same local-login policy. Both show the form under `enabled`, reveal it on request under `admins_only`, and under `break_glass_only` show it only with `local=1`. Active identity providers remain visible. Unauthenticated responses and help text MUST keep the emergency username private. A remembered name comes only from that browser’s local storage.
 
 #### Scenario: Collapsed under admins_only
 
@@ -24,7 +24,7 @@ The login screen SHALL read `login.localLogin` and render the local password for
 
 ### Requirement: Login policy card
 
-The Organisation group SHALL contain a login-policy card (`id="organisation-login-policy"`) for sessions holding `security:write`. It SHALL show the current `local_login_policy` with a control to change it, the qualifying state in plain words, and, when nothing qualifies, the hint that names the account to fix ("Turn on two-factor for `<username>` to qualify") rather than a bare error. It SHALL show the `/login?local=1` URL and the break-glass account name together, as facts to copy into a password manager, and SHALL make both selectable. A refusal from the server SHALL render as explained copy: `break_glass_requires_totp` and `last_break_glass_protected` SHALL be added to the organisation feature's explained error codes so the raw server message never surfaces, and the same two codes SHALL be explained in the People tab and on the self-service two-factor card, which are the other places the guard can refuse. A successful write SHALL refresh the session so the derived disclosure tier, which already treats a non-default policy as enterprise, updates in the same interaction.
+The Organisation group SHALL show `#organisation-login-policy` to sessions with `security:write`. The operator can see and change the policy, see which account qualifies or needs two-factor, and copy the emergency URL and username. The policy card, People tab and self-service two-factor card MUST explain both emergency-account refusal codes. After saving, the dashboard SHALL refresh the session and disclosure tier.
 
 #### Scenario: Nothing qualifies yet
 
@@ -50,7 +50,7 @@ The Organisation group SHALL contain a login-policy card (`id="organisation-logi
 
 ### Requirement: Emergency session indicator
 
-When the session reports `breakGlassSession`, the header SHALL render an "Emergency session" indicator in its actions row. It SHALL be a sibling of the account chip rather than an item inside it, because a break-glass session can exist on an install the store still derives as the individual tier, where no chip is rendered at all; the mobile navigation sheet SHALL carry the same indicator. The flag SHALL be part of the store's least-privilege reset, so signing out or being signed out clears it and no indicator can survive into the next session.
+While `breakGlassSession` is true, the header SHALL show “Emergency session” beside the account chip, including on the individual tier when the chip is absent. The mobile navigation sheet SHALL show the same indicator. Clearing the session, including forced sign-out, MUST clear the flag.
 
 #### Scenario: The indicator follows the session
 
@@ -129,6 +129,8 @@ While nothing is configured the collapsed line SHALL read as one plain sentence 
 
 The group's trigger SHALL have its own accessible name; the Advanced group's trigger name SHALL be unchanged by the component becoming reusable.
 
+The roles both cards offer SHALL be read from `GET /api/role-mappings/assignable-roles` — the read gated by the same `security:write` that gates this group — and NOT from the `users:manage` roles list, so a session holding `security:write` without `users:manage` can still name and choose what its rules hand out. That list already contains exactly the roles the caller may delegate, so the group SHALL NOT filter it again against session state (`assignableRoleIds` is empty for such a session) and SHALL NOT issue the `users:manage` roles request.
+
 #### Scenario: Nothing configured
 
 - **GIVEN** a signed-in admin holding `security:write` on an install where none of this is configured (no non-password sign-in method is active and there are no rules)
@@ -165,3 +167,9 @@ The group's trigger SHALL have its own accessible name; the Advanced group's tri
 
 - **WHEN** the person opens `/settings#organisation`
 - **THEN** the group is expanded and scrolled into view, and the Advanced group stays collapsed
+
+#### Scenario: security:write without users:manage can still choose a role
+
+- **GIVEN** the same session, whose `assignableRoleIds` is empty and which may not read the roles list
+- **WHEN** it expands the group
+- **THEN** the role pickers are enabled and offer exactly the roles `GET /api/role-mappings/assignable-roles` returned, and the rules and provider controls are editable

@@ -8,7 +8,18 @@ Define dashboard authentication behavior so login, bootstrap, TOTP, and session 
 
 ### Requirement: Login rate limiting
 
-The system SHALL rate-limit failed password login attempts using the existing `TotpRateLimiter` pattern: maximum 8 failures per 60-second window per client. On rate limit breach, the system MUST return 429 with a `Retry-After` header and a body that does not reveal whether the submitted username exists. Requests rejected because password login is not configured or because the username is required MUST NOT consume that failed-login budget. The system MUST NOT lock an account after failed attempts (a remotely triggerable lockout is not acceptable); per-account soft delay is deferred.
+The system SHALL rate-limit failed password login attempts with **two** buckets, both spent by every attempt:
+
+- a per-**(client address, normalized username)** bucket of 8 failures per 60-second window, so a limit reached for one username at one address bars neither that username at another address nor another username at the same address; and
+- a coarse per-**client address** bucket of 60 failures per 60-second window, which is the endpoint's actual ceiling.
+
+A successful sign-in SHALL clear the per-(address, username) bucket and SHALL NOT clear the per-address bucket. Clearing the coarse bucket on success would hand its ceiling to anyone holding one valid account on the install: seven guesses at another username, one sign-in of their own, seven more, without limit — so the only ceiling the endpoint has would be resettable on demand by the very caller it bounds. The coarse bucket SHALL instead expire with its own window, which a person signing in never meets (one sign-in against 60 per minute).
+
+The second bucket SHALL NOT be omitted or replaced by the first. The per-account bucket is local by construction, so any address can mint a fresh bucket for every username it invents, and each attempt costs a blocking password-hash comparison on the event loop that also serves the proxy; without an address ceiling the endpoint has none. The ceiling SHALL be well above the per-account allowance (60/60 s is seven and a half times it) so that a shared NAT egress reaches the per-account limit long before the address limit, and the two SHALL use distinct limiter types so the per-account 8/60 s semantics are unchanged.
+
+On rate limit breach either bucket answers `429` with a `Retry-After` header and a body that does not reveal whether the submitted username exists. Requests rejected because password login is not configured or because the username is required MUST NOT consume either failed-login budget; the `422 username_required` audit guard SHALL read the per-address bucket, which is the one ordinary logins increment. The system MUST NOT lock an account after failed attempts (a remotely triggerable lockout is not acceptable). **No account SHALL be exempt from either bucket**, including a break-glass account: both keys carry the client address, so an attacker exhausting a username's budget from their own address cannot bar the operator signing in from a different one, which is what "no remotely triggerable lockout" requires. An exemption would also be an enumeration oracle — whether the ninth failure for a username answers `429` or `401` would name the emergency account to an unauthenticated caller.
+
+Because a recorded attempt is only ever cleared by a *successful* sign-in of that same username, and the key space includes a caller-supplied username, the system SHALL age recorded attempts out of the database on the leader pass of the existing periodic cleanup scheduler, independently of any sticky-session cleanup toggle.
 
 #### Scenario: Rate limit triggered
 
@@ -18,7 +29,25 @@ The system SHALL rate-limit failed password login attempts using the existing `T
 #### Scenario: Rate limit resets on success
 
 - **WHEN** a successful login occurs after failed attempts
-- **THEN** the failure counter for that client resets to zero
+- **THEN** the per-(address, username) failure counter for that client and username resets to zero
+
+#### Scenario: A valid account cannot reset the address ceiling
+
+- **GIVEN** a client address that holds one valid account and has spent part of the per-address ceiling on other usernames
+- **WHEN** it signs in successfully to its own account
+- **THEN** the per-address counter still holds those attempts, and the attempt that exceeds the ceiling answers `429`
+
+#### Scenario: One address cannot spray unlimited usernames
+
+- **WHEN** one client address submits failed logins naming a different, never-seen username each time
+- **THEN** the attempt that exceeds the per-address ceiling answers `429` with a `Retry-After` header
+- **AND** the same username submitted from a different address is still served
+
+#### Scenario: Recorded attempts do not accumulate forever
+
+- **GIVEN** failed-login rows older than the retention window
+- **WHEN** the periodic cleanup scheduler runs its leader pass
+- **THEN** those rows are deleted, whether or not sticky-session cleanup is enabled
 
 #### Scenario: Unconfigured password login does not spend rate-limit budget
 
@@ -31,6 +60,24 @@ The system SHALL rate-limit failed password login attempts using the existing `T
 - **WHEN** two active accounts hold passwords and a login request omits the username
 - **THEN** the system returns `422 username_required`
 - **AND** it does not consume one of the failed-login attempts for that client
+
+#### Scenario: One address does not bar another
+
+- **GIVEN** 8 failed attempts for `alice` from address X
+- **WHEN** `alice` submits a correct password from address Y
+- **THEN** the sign-in succeeds
+- **AND** a different username from address X is also still served
+
+#### Scenario: A break-glass account cannot be locked out remotely
+
+- **GIVEN** a qualifying break-glass account
+- **WHEN** an attacker exhausts that username's budget from its own address
+- **THEN** the operator submitting the correct password from a different address still signs in
+
+#### Scenario: The limiter is not an oracle
+
+- **WHEN** 9 wrong passwords are submitted from one address for the qualifying break-glass username and for a username that does not exist
+- **THEN** the ninth answer is `429` in both cases, with the same body
 
 ### Requirement: Password length is bounded by bcrypt's input limit
 
@@ -591,7 +638,7 @@ The system SHALL decide whether a dashboard install requires sign-in, who a sess
 
 ### Requirement: Session cookies bind to an account and are re-validated on every request
 
-Account session cookies SHALL carry payload version `2` with the account id (`uid`), the account's `session_generation` at issue time (`sg`), issued-at and expiry times, whether the password (`pv`) and TOTP (`tp`) steps were completed, the authentication method (`am`), and optionally the unix time of the account's last step-up re-verification (`su`). Guest cookies SHALL carry version `2`, a `guest` marker, and the guest session generation (`gg`). Cookies whose payload lacks version `2`, carries the previous keys (`pw`, `tv`, `role`, `gv`), or is malformed MUST be rejected. On every request the system MUST load the account named by `uid` and refuse the session with `401 authentication_required` when the account does not exist, is not `active`, or its `session_generation` differs from `sg`. The principal built for a valid account session MUST carry the account id, username, role slug, authentication method, the grants resolved from the account's role, and `su` as `step_up_verified_at`; its wire `role` MUST remain `admin`.
+Account session cookies SHALL carry payload version `2` with the account id (`uid`), the account's `session_generation` at issue time (`sg`), issued-at and expiry times, whether the password (`pv`) and TOTP (`tp`) steps were completed, the authentication method (`am`), and optionally the unix time of the account's last step-up re-verification (`su`). Guest cookies SHALL carry version `2`, a `guest` marker, and the guest session generation (`gg`). Cookies whose payload lacks version `2`, carries the previous keys (`pw`, `tv`, `role`, `gv`), or is malformed MUST be rejected. On every request the system MUST load the account named by `uid` and refuse the session with `401 authentication_required` when the account does not exist, is not `active`, or its `session_generation` differs from `sg`. The principal built for a valid account session MUST carry the account id, username, role slug, authentication method, the grants resolved from the account's role, and `su` as `step_up_verified_at`; its wire `role` MUST remain `admin`. A session minted for an account carrying the break-glass designation SHALL additionally set the emergency marker (`bg`) on the same version-2 payload; the marker is optional and its absence means false, so cookies minted before this release keep decoding and the payload version does not change. The principal built from such a cookie MUST carry the marker.
 
 #### Scenario: Previous-release cookie is refused
 
@@ -616,9 +663,21 @@ Account session cookies SHALL carry payload version `2` with the account id (`ui
 - **WHEN** a version-2 cookie carries no `su`
 - **THEN** the session is accepted and its principal's `step_up_verified_at` is absent
 
+#### Scenario: Emergency session is marked
+
+- **GIVEN** a break-glass admin completes its password and TOTP steps
+- **WHEN** the session cookie is decoded
+- **THEN** it carries the emergency marker and the session response reports the emergency session
+- **AND** a session minted for any other account carries no marker
+
+#### Scenario: Cookie minted before this release still decodes
+
+- **WHEN** a version-2 cookie without the emergency marker is presented
+- **THEN** the session is accepted and reports no emergency session
+
 ### Requirement: Password login resolves the account
 
-`POST /api/dashboard-auth/password/login` SHALL accept `{username?, password}`; `username` MUST be at most 64 characters. Usernames MUST be normalized by trimming and case-folding before lookup, and only usernames matching `[a-z0-9._-]{1,64}` after normalization MAY be recorded in the audit log (others are recorded as null with reason `invalid_username`). When `username` is omitted the system MUST use the sole active password-holding account if exactly one exists and otherwise answer `422 username_required` without consuming any rate-limit budget. When no active account holds a password the system MUST answer `400 password_not_configured` without consuming budget. Any credential failure — unknown username, inactive account, wrong password — MUST answer `401 invalid_credentials` with an identical body. A successful login MUST record the account's `last_login_at`, issue a version-2 account cookie with `pv` true and `tp` false, and audit `login_success` with the username unless a TOTP step follows.
+`POST /api/dashboard-auth/password/login` SHALL accept `{username?, password}`; `username` MUST be at most 64 characters. Usernames MUST be normalized by trimming and case-folding before lookup, and only usernames matching `[a-z0-9._-]{1,64}` after normalization MAY be recorded in the audit log (others are recorded as null with reason `invalid_username`). When `username` is omitted the system MUST use the sole active password-holding account if exactly one exists and otherwise answer `422 username_required` without consuming any rate-limit budget. When no active account holds a password the system MUST answer `400 password_not_configured` without consuming budget. Any credential failure — unknown username, inactive account, wrong password — MUST answer `401 invalid_credentials` with an identical body. A successful login MUST record the account's `last_login_at`, issue a version-2 account cookie with `pv` true and `tp` false, and audit `login_success` with the username unless a TOTP step follows. Local password sign-in SHALL additionally obey `local_login_policy`: under `enabled` (the default) every active password-holding account may sign in, under `admins_only` only an account holding the admin preset may, and under `break_glass_only` only a **qualifying** break-glass account may — the designation alone SHALL NOT admit, because every upgraded install carries the designation on an `admin` row with no second factor and admitting it would leave the strictest policy with a password-only admin door, weaker than `admins_only`. That cannot lock an install out: the policy cannot be tightened while the qualifying count is zero, and while it is tightened no mutation may take the last qualifying account away, so `break_glass_only` implies at least one admissible account; a designated account that has not enrolled yet is still admitted under `enabled` and `admins_only`, where it enrols. A refusal by policy MUST answer `401 invalid_credentials` with the same body, the same status and the same single password-hash comparison as every other credential failure, and MUST audit `login_failed` with `reason: login_policy` and the username. An account carrying the break-glass designation **that holds a TOTP secret** MUST always complete that second factor, whatever `totp_required_on_login` and `totp_required_for_admin_role` say: its password step MUST NOT issue a fully verified session on its own but leave the session pending (`200` with `authenticated: false` and `totp_required_on_login: true`), and every other dashboard route MUST answer `401 totp_required` until `POST /api/dashboard-auth/totp/verify` completes it. The designation on its own MUST NOT require a factor the account does not hold; that account is specified by **A designation without a second factor signs in as an ordinary admin**.
 
 #### Scenario: Single-account install signs in without a username
 
@@ -638,9 +697,37 @@ Account session cookies SHALL carry payload version `2` with the account id (`ui
 - **WHEN** one login names an account that does not exist and another names a real account with the wrong password
 - **THEN** both answer `401 invalid_credentials` with the same body
 
+#### Scenario: Policy refuses an ordinary account
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and an active operator holds a password
+- **WHEN** the operator submits its correct password
+- **THEN** the response is `401 invalid_credentials`, byte-identical to the answer for an unknown username
+- **AND** an audit row `login_failed` records `reason: login_policy` for that username
+
+#### Scenario: Policy admits the account it is meant to admit
+
+- **GIVEN** the same install and a break-glass admin holding a password and a TOTP secret
+- **WHEN** it submits its correct password
+- **THEN** the session is issued pending (`authenticated: false`, `totp_required_on_login: true`) and a protected request answers `401 totp_required`
+- **AND** `/totp/verify` with a valid code completes the sign-in
+
+#### Scenario: The strictest policy refuses a designation that has not enrolled
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and the designated `admin` account has no TOTP secret
+- **WHEN** it submits its correct password
+- **THEN** the response is `401 invalid_credentials`, byte-identical to the answer for an unknown username
+- **AND** the same account signs in normally once the policy is `enabled` or `admins_only`
+
+#### Scenario: Break-glass sign-in needs a second factor even with every TOTP toggle off
+
+- **GIVEN** `totp_required_on_login` and `totp_required_for_admin_role` are both off, `local_login_policy` is `enabled`, and a break-glass admin holds a TOTP secret
+- **WHEN** it submits its correct password
+- **THEN** no verified session is issued: the session is pending and a protected request answers `401 totp_required`
+- **AND** a non-break-glass admin on the same install signs in with the password alone
+
 ### Requirement: Per-user TOTP with an enrolment state
 
-TOTP secrets and replay counters SHALL be stored per account and operated on the signed-in account (`/totp/setup/start` labels the otpauth URI with the username, `/totp/setup/confirm` stores the account's secret, `/totp/verify` and `/totp/disable` check the account's secret and advance its replay counter). These routes SHALL accept a password session or, in `trusted_header` mode, the account the identity header resolves to, so an account without a password can enrol its only step-up method: for such an account `/totp/verify` SHALL set the step-up cookie instead of a session cookie, `/totp/disable` SHALL require only a valid code, and `/totp/disable` SHALL answer `{status, stepUpAvailable}` where `stepUpAvailable` is false when the account holds no password. The global `totp_required_on_login` setting SHALL mean that every account with a password must complete TOTP. When it is enabled and the account has a secret, a session without `tp` MUST be refused with `401 totp_required`. When it is enabled and the account has no secret, the session MUST be issued in the `totp_enrollment_required` state: `GET /api/dashboard-auth/session` reports `totp_enrollment_required: true`, and only the following self-service routes serve the session: `GET /api/dashboard-auth/session`, `POST /api/dashboard-auth/totp/setup/start`, `POST /api/dashboard-auth/totp/setup/confirm`, `POST /api/dashboard-auth/totp/verify`, `POST /api/dashboard-auth/logout`, `POST /api/dashboard-auth/logout-all`, `GET /api/dashboard-auth/me`, and `POST /api/dashboard-auth/password/change`. Every other dashboard route — including the guest-password, guest logout-all, password-removal and TOTP-disable routes under the same prefix — MUST answer `403 totp_enrollment_required`. Password verification MUST run exactly one password-hash comparison whether or not the named account exists or holds a password, so response timing does not reveal which usernames are real.
+TOTP secrets and replay counters SHALL be stored per account and operated on the signed-in account (`/totp/setup/start` labels the otpauth URI with the username, `/totp/setup/confirm` stores the account's secret, `/totp/verify` and `/totp/disable` check the account's secret and advance its replay counter). These routes SHALL accept a password session or, in `trusted_header` mode, the account the identity header resolves to, so an account without a password can enrol its only step-up method: for such an account `/totp/verify` SHALL set the step-up cookie instead of a session cookie, `/totp/disable` SHALL require only a valid code, and `/totp/disable` SHALL answer `{status, stepUpAvailable}` where `stepUpAvailable` is false when the account holds no password. The global `totp_required_on_login` setting SHALL mean that every account with a password must complete TOTP. When it is enabled and the account has a secret, a session without `tp` MUST be refused with `401 totp_required`. When it is enabled and the account has no secret, the session MUST be issued in the `totp_enrollment_required` state: `GET /api/dashboard-auth/session` reports `totp_enrollment_required: true`, and only the following self-service routes serve the session: `GET /api/dashboard-auth/session`, `POST /api/dashboard-auth/totp/setup/start`, `POST /api/dashboard-auth/totp/setup/confirm`, `POST /api/dashboard-auth/totp/verify`, `POST /api/dashboard-auth/logout`, `POST /api/dashboard-auth/logout-all`, `GET /api/dashboard-auth/me`, and `POST /api/dashboard-auth/password/change`. Every other dashboard route — including the guest-password, guest logout-all, password-removal and TOTP-disable routes under the same prefix — MUST answer `403 totp_enrollment_required`. Password verification MUST run exactly one password-hash comparison whether or not the named account exists or holds a password, so response timing does not reveal which usernames are real. While `local_login_policy` is not `enabled`, `/totp/disable` MUST first run the shared break-glass guard and MUST answer `409 last_break_glass_protected` when removing the secret would leave the install with no qualifying break-glass account; the secret is unchanged and the refusal names no other account.
 
 #### Scenario: Account without a secret must enrol first
 
@@ -663,6 +750,13 @@ TOTP secrets and replay counters SHALL be stored per account and operated on the
 - **WHEN** it calls `/totp/setup/start` and `/totp/setup/confirm` with a valid code
 - **THEN** both succeed and the account's secret is stored
 - **AND** `/totp/disable` with a valid code answers `{status: "ok", stepUpAvailable: false}`
+
+#### Scenario: The last break-glass account cannot remove its own second factor
+
+- **GIVEN** `local_login_policy` is `admins_only` and the signed-in account is the only qualifying break-glass account
+- **WHEN** it posts a valid code to `/totp/disable`
+- **THEN** the response is `409 last_break_glass_protected` and the account keeps its secret
+- **AND** the same request succeeds once a second qualifying break-glass account exists
 
 ### Requirement: Roles without all-scope dashboard read are refused at the session gate
 
@@ -922,7 +1016,7 @@ Turning `totp_required_on_login` or `totp_required_for_admin_role` from off to o
 
 ### Requirement: Trusted-header requests resolve to accounts
 
-When `dashboard_auth_mode` is `trusted_header` and the request carries the singular trusted identity header, the session dependency SHALL resolve the identity through the identity resolver and serve the request as a **user principal** of the resolved account (its role's grants, `auth_method=trusted_header`, `auth_mode=trusted_header`, audit actor = the account) instead of an implicit admin. A role without `dashboard:read` at scope `all` is refused with `403 permission_required`. When the identity is refused (no account, or a disabled account) and the request also carries a password-verified cookie of an active account, that account SHALL be served (the break-glass admin stays reachable while the proxy asserts a stranger); a resolved header account always wins over a cookie. Otherwise a refused identity SHALL answer `401 identity_not_provisioned` and a disabled account `401 account_disabled`. A header whose provider row is disabled, or whose trimmed value is empty or longer than 512 characters, SHALL be treated as absent (`401 proxy_auth_required`). Requests without the header keep today's behaviour (`401 proxy_auth_required` unless a password session is present). The TOTP policy is not applied to header sessions in this release.
+When `dashboard_auth_mode` is `trusted_header` and the request carries the singular trusted identity header, the session dependency SHALL resolve the identity through the identity resolver and serve the request as a **user principal** of the resolved account (its role's grants, `auth_method=trusted_header`, `auth_mode=trusted_header`, audit actor = the account) instead of an implicit admin. A role without `dashboard:read` at scope `all` is refused with `403 permission_required`. When the identity is refused (no account, or a disabled account) and the request also carries a password-verified cookie of an active account, that account SHALL be served only when `local_login_policy` admits it — `enabled` admits every active account, which is today's behaviour and therefore a no-op for the operator and viewer sessions that already work; `admins_only` admits an account holding the admin preset; `break_glass_only` admits a **qualifying** break-glass account and not a bare designation, exactly as the local password form does, so the strictest policy is never the weaker of the two here either — the emergency admin stays reachable while the proxy asserts a stranger, and a cookie the policy does not admit is treated as absent. The ad-hoc fallback branch is replaced by this one policy decision, which the session gate and the session response MUST read from the same function so `password_session_active` never advertises a fallback the gate would refuse. A resolved header account always wins over a cookie. Otherwise a refused identity SHALL answer `401 identity_not_provisioned` and a disabled account `401 account_disabled`. A header whose provider row is disabled, or whose trimmed value is empty or longer than 512 characters, SHALL be treated as absent (`401 proxy_auth_required`). Requests without the header keep today's behaviour (`401 proxy_auth_required` unless a password session is present). The TOTP policy is not applied to header sessions in this release.
 
 #### Scenario: Header user is an account
 
@@ -941,6 +1035,18 @@ When `dashboard_auth_mode` is `trusted_header` and the request carries the singu
 - **WHEN** the proxy asserts a stranger on a protected route
 - **THEN** the request is served as `admin`, while the same request without the cookie answers `401 identity_not_provisioned`
 - **AND** a request whose header resolves to an account is served as that account even with the cookie
+
+#### Scenario: The default policy leaves the fallback untouched
+
+- **GIVEN** `local_login_policy` is `enabled` and an operator holds a password-verified cookie
+- **WHEN** the proxy asserts a stranger on a protected route
+- **THEN** the request is served as that operator, exactly as it is today
+
+#### Scenario: A tightened policy narrows the fallback
+
+- **GIVEN** the same request while `local_login_policy` is `break_glass_only`
+- **THEN** the response is `401 identity_not_provisioned` and the session response reports `password_session_active` false
+- **AND** the same request with a **qualifying** break-glass admin's cookie is served as that admin
 
 ### Requirement: Break-glass setup behind the proxy needs a managing account
 
@@ -1215,3 +1321,173 @@ The dashboard's step-up dialog SHALL be able to drive that factor. When the inte
 - **GIVEN** a step-up flow started by one account
 - **WHEN** the person authenticates at the identity provider as a different subject
 - **THEN** no step-up is recorded for either account and the flow ends in the uniform failure
+
+### Requirement: The local login policy is a database-only setting
+
+`dashboard_settings.local_login_policy` SHALL default to `enabled` and accept `admins_only` and `break_glass_only`. Its reversible, idempotent migration follows the previous Alembic head. Only the runtime settings API configures it, with no environment override or tier entry. Changes require `security:write` and step-up within five minutes, and audit the old and new values as `login_policy_changed`. Re-saving the stored value bypasses the change gates.
+
+#### Scenario: Existing installs are unaffected by the migration
+
+- **GIVEN** an install upgrading from the previous release
+- **WHEN** the migration runs
+- **THEN** `local_login_policy` is `enabled` and every account that could sign in before still can
+
+#### Scenario: The policy has no environment variable
+
+- **WHEN** the configuration-tier check and the `.env.example` budget run
+- **THEN** `local_login_policy` appears in neither, because it is not a `Settings` field
+
+#### Scenario: Writing the policy is a security change
+
+- **GIVEN** a signed-in admin whose last step-up was more than five minutes ago
+- **WHEN** it submits `local_login_policy: "admins_only"`
+- **THEN** the response is `403 step_up_required` and the stored policy is unchanged
+
+### Requirement: A qualifying break-glass account
+
+An emergency account SHALL qualify only if it is designated, active, assigned the admin preset, and holds both a local password and a TOTP secret. All gates MUST calculate qualification from the current account rows. Designation is restricted to admins and is allowed before enrolment. Enrolling or removing a factor changes qualification immediately.
+
+#### Scenario: The migrated admin is designated but not qualifying
+
+- **GIVEN** an install upgraded from the legacy credential columns whose `admin` account has no TOTP secret
+- **WHEN** the qualifying accounts are counted
+- **THEN** the count is zero, while the `admin` account still reports `is_break_glass`
+
+#### Scenario: A designated admin with no local password does not qualify
+
+- **GIVEN** an active designated admin holding a TOTP secret but no `password_hash`
+- **WHEN** the qualifying accounts are counted
+- **THEN** the count is zero
+- **AND** tightening `local_login_policy` answers `409 break_glass_requires_totp`
+
+#### Scenario: Enrolling a second factor qualifies the account
+
+- **WHEN** that account completes `/totp/setup/confirm`
+- **THEN** the qualifying count becomes one without any further write to `is_break_glass`
+
+#### Scenario: The designation is limited to the admin preset
+
+- **WHEN** an admin sets `is_break_glass` on an operator account
+- **THEN** the response is `422` and the flag is unchanged
+
+### Requirement: Break-glass sign-in is audited at critical severity
+
+Completing the second factor of a designated account SHALL mark the session as an emergency session and emit one critical `break_glass_login` in addition to `login_success`. The row records the actor, target, authentication method and client address. A designated account without a secret MAY sign in and enrol under the open policy. Password authentication alone MUST NOT emit the critical event.
+
+#### Scenario: The emergency sign-in is recorded
+
+- **WHEN** a break-glass admin completes password and TOTP
+- **THEN** an audit row `break_glass_login` exists with severity `critical` naming that account
+- **AND** an ordinary admin signing in writes no such row
+
+#### Scenario: The migrated admin can still get in and enrol
+
+- **GIVEN** `local_login_policy` is `enabled` and the designated `admin` account has no TOTP secret
+- **WHEN** it signs in with its password
+- **THEN** the session is issued and the enrolment routes serve it
+
+### Requirement: A designation without a second factor signs in as an ordinary admin
+
+A designated admin without a TOTP secret SHALL follow ordinary admin enrolment under `enabled` and `admins_only`. It receives a full session if neither TOTP policy applies. Under `break_glass_only` it receives `401 invalid_credentials`. Its session reports the designation, but the critical sign-in event requires a completed second factor. Confirming enrolment does not verify the session.
+
+#### Scenario: An install that requires two-factor sends the designation to enrolment
+
+- **GIVEN** `totp_required_on_login` is on and the designated `admin` account holds a password and no TOTP secret
+- **WHEN** it submits its correct password
+- **THEN** the response is `200` with `authenticated: true`, `totp_enrollment_required: true` and `break_glass_session: true`
+- **AND** `/api/settings` answers `403 totp_enrollment_required` while `/totp/setup/start` and `/totp/setup/confirm` serve it
+- **AND** no `break_glass_login` row exists, because no second factor was presented
+
+#### Scenario: Enrolment hands the account to the enrolled rule
+
+- **GIVEN** that account has just confirmed its first TOTP secret on the session it enrolled from
+- **WHEN** it requests `/api/settings`
+- **THEN** the response is `401 totp_required`
+- **AND** `/totp/verify` with a valid code serves the next request and writes one critical `break_glass_login` row
+
+### Requirement: Tightening the local login policy requires a qualifying break-glass account
+
+Entering either restricted policy, including switching between them, SHALL require a qualifying emergency account. The check and settings write MUST share the account lock from before the first read through commit (SQLite write intent or PostgreSQL active-admin row locks). A refusal names the designated account to enrol. Reopening the policy or saving its current value requires no qualifying account. Enabling a passwordless provider uses the same gate.
+
+#### Scenario: A concurrent account mutation cannot slip between the count and the write
+
+- **GIVEN** exactly one qualifying break-glass account
+- **WHEN** a policy tightening and a mutation that would un-qualify that account are processed concurrently
+- **THEN** either the tightening is refused with `409 break_glass_requires_totp`, or the mutation is refused with `409 last_break_glass_protected`
+- **AND** the stored policy is never restricted while the qualifying count is zero
+
+#### Scenario: Tightening without a qualifying account is refused
+
+- **GIVEN** the designated `admin` account has no TOTP secret
+- **WHEN** an admin sets `local_login_policy` to `break_glass_only`
+- **THEN** the response is `409 break_glass_requires_totp`, its body names `admin`, and the stored policy is still `enabled`
+
+#### Scenario: Tightening succeeds once the account qualifies
+
+- **WHEN** the same admin enrols a second factor and repeats the change
+- **THEN** the response is `200`, the policy is `break_glass_only`, and `login_policy_changed` is audited
+
+#### Scenario: Relaxing is always allowed
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and no account qualifies any more
+- **WHEN** an admin sets it back to `enabled`
+- **THEN** the response is `200`
+
+#### Scenario: Re-saving the settings form is not a tightening
+
+- **GIVEN** `local_login_policy` is already `admins_only` and no account qualifies
+- **WHEN** the settings form is submitted unchanged
+- **THEN** the response is `200` and no break-glass gate runs
+
+### Requirement: Host recovery commands
+
+The four `codex-lb admin` recovery commands SHALL operate directly on the configured database without loading the web app, contacting the network or introducing an environment setting. Each bypasses interactive policy gates and commits exactly one critical `break_glass_cli_used` audit row atomically with its change, naming the command and target with CLI authentication and no acting account.
+
+#### Scenario: Re-opening local sign-in from the host
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and the identity provider is unreachable
+- **WHEN** the operator runs `codex-lb admin local-login enable` on the host
+- **THEN** the stored policy becomes `enabled` without any qualifying-account check
+- **AND** one `break_glass_cli_used` row with severity `critical` and `auth_method` `cli` is written
+
+#### Scenario: Resetting a password without exposing it
+
+- **WHEN** the operator runs `codex-lb admin reset-password admin`
+- **THEN** the command prompts for the password instead of reading it from the arguments
+- **AND** the stored hash changes, the account's sessions are invalidated, and `break_glass_cli_used` is audited
+
+#### Scenario: A lost authenticator does not strand the emergency account
+
+- **GIVEN** the only qualifying break-glass account enrolled a second factor and the authenticator is gone
+- **WHEN** the operator runs `codex-lb admin reset-password <username> --clear-two-factor`
+- **THEN** the account's secret is removed, the install-wide two-factor requirement is left as configured, and the account signs in with the new password and enrols again
+
+#### Scenario: Clearing the last second factor re-opens local sign-in
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and one designated admin is the only qualifying account
+- **WHEN** the operator runs `codex-lb admin reset-password <that account> --clear-two-factor`
+- **THEN** the stored policy becomes `enabled`, the report names the value it came from, and the audit row records the re-open
+
+#### Scenario: A policy that still has a way in is left alone
+
+- **GIVEN** `local_login_policy` is `break_glass_only` and a second qualifying break-glass admin exists
+- **WHEN** the operator runs `codex-lb admin reset-password <the first one> --clear-two-factor`
+- **THEN** the stored policy is still `break_glass_only` and the report says nothing about re-opening it
+
+#### Scenario: Disconnecting a provider from the host
+
+- **WHEN** the operator runs `codex-lb admin disable-provider <id>`
+- **THEN** only the selected provider is disabled
+- **WHEN** the operator runs `codex-lb admin reset-login-policy`
+- **THEN** local login becomes `enabled`, non-password providers are disabled, and the password provider remains available
+
+#### Scenario: A bare admin invocation does not start a server
+
+- **WHEN** `codex-lb admin` is run with no sub-command
+- **THEN** the process exits non-zero with a message and no server is started
+
+#### Scenario: A database without a schema explains itself
+
+- **GIVEN** a database that has never been migrated
+- **WHEN** any `codex-lb admin` command runs
+- **THEN** the output is a readable instruction to run the migrations, not a traceback

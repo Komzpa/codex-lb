@@ -116,4 +116,4 @@ Notes that matter in the middle of an incident:
 
 ---
 
-*Specifications are maintained in [admin-auth](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/admin-auth), [OIDC provider configuration](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/identity-providers), [SCIM provisioning](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/scim-v2-users/specs/scim-provisioning), and [local sign-in and recovery](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/local-login-policy-and-break-glass/specs).*
+*Specifications are maintained in [admin-auth](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/admin-auth), [OIDC provider configuration](https://github.com/Soju06/codex-lb/tree/main/openspec/specs/identity-providers), [SCIM provisioning](https://github.com/Soju06/codex-lb/tree/main/openspec/changes/scim-v2-users/specs/scim-provisioning), and [account recovery commands](https://github.com/Soju06/codex-lb/blob/main/openspec/specs/admin-auth/spec.md#requirement-host-recovery-commands).*

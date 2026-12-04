@@ -196,7 +196,12 @@ async def test_operator_runs_operations_but_not_security_or_sensitive_reads(asyn
         )
         _assert_permission_required(await operator.get("/api/audit-logs"), Permission.AUDIT_READ)
         _assert_permission_required(await operator.post("/api/accounts/acc-1/export/auth"), Permission.ACCOUNTS_EXPORT)
-        for body in ({"guestAccessEnabled": True}, {"totpRequiredForAdminRole": True}, {"apiKeyAuthEnabled": True}):
+        for body in (
+            {"guestAccessEnabled": True},
+            {"totpRequiredForAdminRole": True},
+            {"apiKeyAuthEnabled": True},
+            {"localLoginPolicy": "admins_only"},
+        ):
             _assert_permission_required(await operator.put("/api/settings", json=body), Permission.SECURITY_WRITE)
         _assert_permission_required(
             await operator.post("/api/dashboard-auth/guest/password", json={"password": "guest-secret-1"}),
