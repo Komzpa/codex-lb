@@ -137,7 +137,14 @@ The pending-invites sheet SHALL list `GET /api/dashboard-users/invites` with use
 
 ### Requirement: Header account menu tiering
 
-On the `individual` tier, or whenever the session has no `user`, the header SHALL render today's Logout button unchanged. On the `team` or `enterprise` tier with a signed-in account the header SHALL instead render an avatar chip showing `username · role name` that opens a menu with: My password (opens the existing change-password dialog), My two-factor (only when the Settings page would render the TOTP card — `write` alias, password management enabled and an active password session; navigates to `/settings#access`, which opens the Access card on the person's own controls where the TOTP card lives; the card also selects that tab for the TOTP card's own `#totp` anchor), Invite teammate (only when the session grants `users:manage`; navigates to `/settings#access-people`), Log out everywhere (`POST /api/dashboard-auth/logout-all`, then least-privilege reset and session refresh), and Log out. The mobile navigation sheet SHALL keep its Logout entry on every tier. The chip's accessible name SHALL be its visible text and the menu SHALL be keyboard operable. Individual-tier copy SHALL NOT contain the words user, role, SSO, SCIM, IdP or RBAC.
+The header SHALL keep its Logout control for an individual install or a session without a user. On team and enterprise installs, a signed-in account receives a keyboard-operable menu with the visible account and role as its accessible name. The mobile navigation sheet retains Logout wherever logout is available.
+
+#### Scenario: Choose an account action
+
+- **WHEN** a signed-in account opens its menu
+- **THEN** My password opens the password dialog, Log out everywhere calls `POST /api/dashboard-auth/logout-all` and refreshes the cleared session, and Log out ends the current session
+- **AND** My two-factor is available when password management is enabled and the password session is active, including for a Viewer, and opens the signed-in person’s controls at `/settings#access`
+- **AND** the invitation action requires `users:manage` and opens the People tab at `/settings#access-people`
 
 #### Scenario: Individual tier
 
@@ -149,7 +156,7 @@ On the `individual` tier, or whenever the session has no `user`, the header SHAL
 
 - **GIVEN** the derived tier is `team`, the session has a `user`, and the TOTP card predicate holds
 - **WHEN** the chip is opened
-- **THEN** My password, My two-factor, Invite teammate (with `users:manage`), Log out everywhere and Log out are offered
+- **THEN** My password, My two-factor, Log out everywhere and Log out are offered
 
 #### Scenario: Account without an active password session
 

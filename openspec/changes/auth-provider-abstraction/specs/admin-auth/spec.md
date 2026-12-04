@@ -46,32 +46,38 @@ In `trusted_header` mode `POST /api/dashboard-auth/password/setup` SHALL apply t
 
 ### Requirement: Dashboard guest access is read-only
 
-The system SHALL support a dashboard `guest` role with read permission and without write permission. The system SHALL continue to treat password-authenticated, disabled-auth, and local bootstrap users as `admin` principals with read and write permissions. A trusted-header request is served as the account its identity resolves to, with that account's grants. Guest read permission covers only guest-safe dashboard data: full conversation archives and request-log filtering by a dedicated conversation identifier MUST require an `admin` principal.
+The system SHALL support a dashboard `guest` role with read permission and without write permission. Among the fine-grained permissions the `guest` role holds exactly `dashboard:read` and `accounts:read`; full conversation archives and request-log filtering by a dedicated conversation identifier MUST require the `conversations:read` permission, which the guest role does not hold. A signed-in account, including one resolved by the trusted-header provider, MUST receive the grants of its assigned role.
 
 #### Scenario: Guest can read dashboard APIs
 
 - **WHEN** guest access is enabled and a guest principal requests a guest-safe dashboard GET endpoint
 - **THEN** the request succeeds using read-only dashboard access
 - **AND** the session response identifies the principal as `guest`
-- **AND** the session response includes only the `read` permission
-
-#### Scenario: Guest cannot mutate dashboard state
-
-- **WHEN** guest access is enabled and a guest principal requests a dashboard mutating endpoint
-- **THEN** the system returns HTTP 403 with error code `read_only_access`
-- **AND** no dashboard state is changed
+- **AND** the only coarse alias in the session response is `read`
 
 #### Scenario: Guest cannot read conversation archives
 
 - **WHEN** a guest principal requests any conversation-archive endpoint
-- **THEN** the system returns HTTP 403 with error code `admin_access_required`
+- **THEN** the system returns HTTP 403 with error code `permission_required` and `param` `conversations:read`
 - **AND** no archive file metadata, payload, headers, or other archive record data is returned
 
 #### Scenario: Guest cannot filter request logs by conversation identifier
 
 - **WHEN** a guest principal requests request logs with the dedicated `conversation_id` filter
-- **THEN** the system returns HTTP 403 with error code `admin_access_required`
+- **THEN** the system returns HTTP 403 with error code `permission_required` and `param` `conversations:read`
 - **AND** no filtered rows, request count, or aggregated conversation cost is returned
+
+#### Scenario: Guest cannot mutate dashboard state
+
+- **WHEN** guest access is enabled and a guest principal requests a dashboard mutating endpoint gated only by the generic write gate
+- **THEN** the system returns HTTP 403 with error code `read_only_access`
+- **AND** no dashboard state is changed
+
+#### Scenario: Guest on a permission-gated mutation
+
+- **WHEN** a guest principal requests a mutating endpoint gated by a specific permission (firewall rules, guest password, upstream-proxy endpoint creation, account credential export)
+- **THEN** the system returns HTTP 403 with error code `permission_required` and `param` naming the missing permission
+- **AND** no dashboard state is changed
 
 ### Requirement: Trusted-header identity evidence is singular
 
