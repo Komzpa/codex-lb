@@ -52,8 +52,11 @@ from app.db.models import (
     DashboardUserStatus,
 )
 from app.db.session import SessionLocal
+from app.modules.dashboard_auth.repository import DashboardAuthRepository
 from app.modules.dashboard_roles.repository import DashboardRolesRepository
+from app.modules.dashboard_users.break_glass import LastBreakGlassProtectedError
 from app.modules.dashboard_users.repository import DashboardUsersRepository, normalize_email
+from app.modules.dashboard_users.service import DashboardUsersService, LastAdminProtectedError
 from app.modules.role_mappings.matching import match_role_id
 from app.modules.role_mappings.repository import RoleMappingsRepository
 
@@ -162,10 +165,12 @@ class IdentityResolver:
         repository: DashboardUsersRepository,
         roles: DashboardRolesRepository,
         mappings: RoleMappingsRepository,
+        users_service: DashboardUsersService,
     ) -> None:
         self._repo = repository
         self._roles = roles
         self._mappings = mappings
+        self._users_service = users_service
 
     async def resolve(
         self, identity: ExternalIdentity, provider: DashboardAuthProvider, *, actor_ip: str | None
@@ -262,35 +267,51 @@ class IdentityResolver:
         fallback = provider.no_match_role_id
         if fallback is not None and fallback == user.role_id:
             return None
-        status = user.status if fallback is not None else DashboardUserStatus.DISABLED.value
-        role_id = fallback if fallback is not None else user.role_id
-        if await self._pin_last_admin(user, identity, role_id=role_id, status=status):
-            return None
+        user_id = user.id
         previous_slug = user.role.slug
+        actor = _user_actor(user, identity.provider)
         new_slug: str | None = None
-        if fallback is not None:
+        if fallback is None:
+            try:
+                changed = await self._users_service.deactivate_user(
+                    user_id, actor=actor, actor_ip=None, source=identity.provider
+                )
+            except (LastAdminProtectedError, LastBreakGlassProtectedError) as exc:
+                # A rejected conditional write may have rolled back and expired the account.
+                current = await self._repo.get_by_id(user_id)
+                if current is None:
+                    return Denied("account_disabled")
+                reason = (
+                    "last_admin_protected" if isinstance(exc, LastAdminProtectedError) else "last_break_glass_protected"
+                )
+                await self._pin_manual(current, identity, reason)
+                return None
+            if not changed:
+                return Denied("account_disabled")
+        else:
+            if await self._pin_last_admin(user, identity, role_id=fallback, status=user.status):
+                return None
             role = await self._roles.get_role(fallback)
             if role is None:
                 logger.warning("auth_provider_no_match_role_missing provider=%s role_id=%s", provider.kind, fallback)
                 return None
             new_slug = role.slug
             user.role_id = fallback
-        else:
-            user.status = DashboardUserStatus.DISABLED.value
-        user = await self._repo.commit_user(user.id, bump_generation=True)
-        await get_dashboard_users_cache().invalidate()
+            user = await self._repo.commit_user(user_id, bump_generation=True)
+            actor = _user_actor(user, identity.provider)
+            await get_dashboard_users_cache().invalidate()
         AuditService.log_async(
             "role_demoted_no_mapping",
             actor_ip=None,
             details={
-                "username": user.username,
+                "username": actor.username,
                 "from": previous_slug,
                 "to": new_slug,
                 "provider": provider.kind,
                 "provider_key": provider.provider_key,
             },
-            actor=_user_actor(user, identity.provider),
-            target=AuditTarget("user", user.id),
+            actor=actor,
+            target=AuditTarget("user", user_id),
             severity=AuditSeverity.WARNING,
         )
         return None if fallback is not None else Denied("account_disabled")
@@ -325,6 +346,10 @@ class IdentityResolver:
         await self._repo.acquire_write_intent()
         if await self._repo.count_active_admins(exclude_user_id=user.id) > 0:
             return False
+        await self._pin_manual(user, identity, "last_admin_protected")
+        return True
+
+    async def _pin_manual(self, user: DashboardUser, identity: ExternalIdentity, reason: str) -> None:
         previous_source = user.role_source
         user.role_source = DashboardUserRoleSource.MANUAL.value
         user = await self._repo.commit_user(user.id)
@@ -336,14 +361,13 @@ class IdentityResolver:
                 "username": user.username,
                 "from_source": previous_source,
                 "to_source": DashboardUserRoleSource.MANUAL.value,
-                "reason": "last_admin_protected",
+                "reason": reason,
                 "provider": identity.provider,
             },
             actor=_user_actor(user, identity.provider),
             target=AuditTarget("user", user.id),
             severity=AuditSeverity.WARNING,
         )
-        return True
 
     # --- step 1.5: pre-created account waiting for this identity ---
 
@@ -645,10 +669,13 @@ class IdentityResolutionCache:
             if entry is not None and now - entry[1] < self._ttl_seconds:
                 return entry[0]
             async with SessionLocal() as session:
+                users = DashboardUsersRepository(session)
+                roles = DashboardRolesRepository(session)
                 resolver = IdentityResolver(
-                    DashboardUsersRepository(session),
-                    DashboardRolesRepository(session),
+                    users,
+                    roles,
                     RoleMappingsRepository(session),
+                    DashboardUsersService(users, roles, DashboardAuthRepository(session)),
                 )
                 result = await resolver.resolve(identity, provider, actor_ip=actor_ip)
             self._entries[key] = (result, now)

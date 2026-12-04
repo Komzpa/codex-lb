@@ -311,8 +311,8 @@ def get_scim_context(session: AsyncSession = Depends(get_session)) -> ScimContex
 
     users_repository = DashboardUsersRepository(session)
     roles = DashboardRolesRepository(session)
-    resolver = IdentityResolver(users_repository, roles, RoleMappingsRepository(session))
     users_service = DashboardUsersService(users_repository, roles, DashboardAuthRepository(session))
+    resolver = IdentityResolver(users_repository, roles, RoleMappingsRepository(session), users_service)
     return ScimContext(
         session=session,
         repository=ScimUsersRepository(session),
