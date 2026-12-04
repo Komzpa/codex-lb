@@ -28,6 +28,7 @@ from app.core.auth.dashboard_users_cache import get_dashboard_users_cache
 from app.core.auth.providers.registry import get_auth_provider_registry
 from app.core.config.settings import get_settings
 from app.db.models import (
+    ApiKey,
     AuditLog,
     AuthProviderKind,
     DashboardAuthProvider,
@@ -317,7 +318,11 @@ async def test_no_matching_rule_parks_the_account_on_the_fallback_role(async_cli
 async def test_no_match_without_a_fallback_disables_the_account(async_client: AsyncClient, monkeypatch) -> None:
     _trusted_header_mode(monkeypatch)
     await _seed_account("ops-admin", "ops@example.com", ADMIN_ROLE, role_source="manual")
-    await _seed_account("watcher", "watcher@example.com", VIEWER_ROLE, role_source="mapping")
+    owner_id = await _seed_account("watcher", "watcher@example.com", VIEWER_ROLE, role_source="mapping")
+    key_id = str(uuid.uuid4())
+    async with SessionLocal() as session:
+        session.add(ApiKey(id=key_id, name="mapping-owned", key_prefix="test", key_hash=key_id, owner_user_id=owner_id))
+        await session.commit()
     await _set_provider(no_match_role_id=None)
     await _add_rule("platform", OPERATOR_ROLE)
 
@@ -325,6 +330,11 @@ async def test_no_match_without_a_fallback_disables_the_account(async_client: As
     refused = await async_client.get("/api/settings", headers=_as("watcher@example.com", "contractors"))
     assert refused.status_code == 401 and _error(refused) == "account_disabled"
     assert (await _user("watcher")).status == "disabled"
+    async with SessionLocal() as session:
+        key = await session.get(ApiKey, key_id)
+        assert key is not None
+        assert not key.is_active
+        assert key.deactivated_reason == "owner_disabled"
 
     rows = await _rows("role_demoted_no_mapping")
     assert len(rows) == 1 and '"to": null' in (rows[0].details or "")
