@@ -15,7 +15,16 @@ controls, and Fast Mode prohibition), password management
 API key management (table, create, edit, delete, regenerate), and
 sticky-session administration. API key create/edit controls that expose
 reasoning effort choices MUST include upstream-supported extended efforts such
-as `max` and `ultra`.
+as `max` and `ultra`. The guest access, password management, session, and
+TOTP sections, the API key management section (including the API key auth
+toggle), the upstream-proxy administration query and card, and the
+sticky-session administration section are write-only surfaces: they SHALL be
+mounted, and their data requests issued, only for principals whose session
+holds the `write` permission. For read-only principals these surfaces SHALL
+NOT mount, SHALL NOT issue their data requests, SHALL NOT render data cached
+from an earlier session that held the `write` permission, and SHALL NOT
+produce an error banner; the read-only notice remains. When a session loses
+the `write` permission, cached responses for these surfaces SHALL be evicted.
 
 Advanced sections — routing settings, upstream proxy administration, model
 sources, firewall, quota phase planner, and sticky-session administration —
@@ -27,23 +36,58 @@ self-fetch on mount — model sources, firewall, quota phase planner, and
 sticky-session administration — SHALL NOT issue their data requests; those
 requests fire when the group is expanded. The upstream-proxy administration
 and accounts queries remain page-level requests issued when the Settings page
-loads; their data feeds the advanced Routing and Upstream Proxy sections once
-the group is expanded. Core sections (appearance, import, guest access,
-password management, session, TOTP, and API key management) SHALL remain
-visible without expanding the group.
+loads for principals with the `write` permission; their data feeds the
+advanced Routing and Upstream Proxy sections once the group is expanded. Core sections (appearance, import, the Access card — which
+holds guest access, password management, session and TOTP — and API key
+management) SHALL remain visible without expanding the group, subject to the
+role qualifiers above. Guest access,
+password management, session and TOTP SHALL NOT render as separate top-level
+cards: they render inside the Access card (see "Access card composition and
+tiering") through the same components, in the order guest access, password,
+session, TOTP, behind the same gates as before (`write`; session additionally
+requires password management to be enabled; TOTP additionally requires a
+password-backed session).
+
+Below the Advanced settings group the page SHALL render at most one further
+collapsed group, **Organisation**, for sessions holding `security:write` (see
+"Organisation settings group"). It SHALL follow the same contract as the
+Advanced group: collapsed by default, one interaction to expand, and while it
+is collapsed its cards SHALL NOT mount and SHALL NOT issue their data
+requests. These two SHALL remain the only collapsed groups on the page; a
+third collapsed layer SHALL NOT be introduced.
 
 #### Scenario: Advanced settings collapsed by default
 
-- **WHEN** a user opens the Settings page
-- **THEN** appearance, import, and API key management sections are visible
+- **WHEN** a user with the `write` permission opens the Settings page
+- **THEN** appearance, import, the Access card, and API key management sections are visible
 - **AND** the advanced sections (routing, upstream proxy, model sources, firewall, quota planner, sticky sessions) are not mounted
 - **AND** the self-fetching sections (model sources, firewall, quota planner, sticky sessions) have not issued their data requests
 - **AND** the page-level upstream-proxy admin and accounts queries are still issued on Settings load, feeding the Routing and Upstream Proxy sections once expanded
 
 #### Scenario: One interaction expands every advanced section
 
-- **WHEN** a user activates the Advanced settings group trigger
+- **WHEN** a user with the `write` permission activates the Advanced settings group trigger
 - **THEN** the routing, upstream proxy, model sources, firewall, quota planner, and sticky-session sections mount and become fully functional
+
+#### Scenario: Read-only session does not mount write-only settings surfaces
+
+- **WHEN** a principal whose session lacks the `write` permission opens the Settings page and expands the Advanced settings group
+- **THEN** the read-only notice is shown
+- **AND** the API key management section, the Upstream Proxy card, and the sticky-session section are not mounted
+- **AND** the app does not request `GET /api/api-keys`, `GET /api/settings/upstream-proxy`, or `GET /api/sticky-sessions`
+- **AND** no page-level error banner is rendered for those surfaces
+- **AND** upstream-proxy data cached from an earlier `write` session, if any, is not rendered
+- **AND** the appearance section renders unchanged (its controls are local preferences)
+- **AND** the remaining sections (import, reset credits, telemetry, routing, model sources, firewall, quota planner, data retention) render with their controls disabled
+
+#### Scenario: Organisation group is collapsed and silent by default
+
+- **GIVEN** a signed-in admin holding `security:write` on a reverse-proxy install
+- **WHEN** the Settings page renders
+- **THEN** the Organisation group renders below the Advanced group as a single collapsed line
+- **AND** neither the reverse-proxy card nor the group-to-role rules card is mounted
+- **AND** the app has not requested `GET /api/auth-providers`, `GET /api/role-mappings`, `GET /api/role-mappings/assignable-roles` or `GET /api/audit-logs`
+- **AND** one interaction expands the group, after which both cards mount and issue those requests
 
 #### Scenario: API key dialog offers extended reasoning efforts
 
@@ -2474,12 +2518,14 @@ The header SHALL show permitted core destinations as top-level links. Other dest
 
 ### Requirement: Guest dashboard hides the Conversations view
 
-The dashboard view selector MUST render the Conversations option only for an
-admin principal. For a guest principal, the effective dashboard view MUST be
-Request Logs even when the URL contains `view=conversations`. Guests MUST NOT
-mount the Conversations view or issue conversation list/detail API requests.
-Admin navigation, filtering, and conversation detail behavior MUST remain
-unchanged.
+The dashboard view selector MUST render the Conversations option only for a
+session holding `conversations:read` (the admin preset and custom roles that
+grant it). For every other session — guests, viewers, operators — the effective
+dashboard view MUST be Request Logs even when the URL contains
+`view=conversations`, and the client MUST NOT mount the Conversations view or
+issue conversation list/detail API requests. Navigation, filtering, and
+conversation detail behavior for sessions holding `conversations:read` MUST
+remain unchanged.
 
 #### Scenario: Guest selector hides Conversations
 
@@ -2499,7 +2545,7 @@ unchanged.
 #### Scenario: Conversation access fails closed during auth hydration
 
 - **GIVEN** auth initialization is incomplete and the auth store still has its
-  default admin role
+  least-privilege default (`guest` role, no permissions)
 - **AND** the URL contains `view=conversations`
 - **WHEN** the dashboard renders before the session resolves
 - **THEN** Request Logs is shown and the Conversations view is not mounted
@@ -2511,9 +2557,16 @@ unchanged.
 
 #### Scenario: Admin retains Conversations navigation
 
-- **GIVEN** the dashboard principal has role `admin`
+- **GIVEN** the dashboard session holds `conversations:read`
 - **WHEN** the dashboard view selector opens
 - **THEN** it exposes both Request Logs and Conversations
+
+#### Scenario: Operator and viewer accounts are treated like guests
+
+- **GIVEN** a signed-in account whose permissions are the operator or viewer preset's
+- **AND** the URL contains `view=conversations`
+- **WHEN** the dashboard renders
+- **THEN** the effective view is Request Logs, the Conversations option is not offered and the URL is normalized
 
 ### Requirement: Dashboard routes are code-split
 
@@ -4325,14 +4378,14 @@ The invite screen SHALL look up the token before accepting it, apply the returne
 
 ### Requirement: Login form username disclosure
 
-The password form SHALL use the session's `login.usernameField` hint and the remembered non-default username to choose whether to show the username field. Sign-in with another account or a `422 username_required` response SHALL reveal and focus it. Guest access and bootstrap keep their existing flows.
+The login form SHALL follow the session's `login.usernameField` hint. When it is `hidden` the form SHALL render only the password field plus a link labelled to sign in with a different account that reveals the username field. When it is `shown` the username field SHALL render above the password field, prefilled from `localStorage["codex-lb.last-username"]` and empty when nothing is stored. A remembered username SHALL keep the field visible even when the hint is `hidden`, and the client SHALL forget the remembered username after a successful sign-in whose session reports `login.usernameField` as `hidden`, so an install that returns to a single account shows the field at most once more and is password-only from the next visit; the rule MUST NOT compare the remembered name against any particular username, because the account the install bootstrapped may be renamed. Whenever the username field is visible the form's subtitle SHALL ask for username and password; the password-only form keeps today's sentence. Revealing the field (link or `username_required`) SHALL move focus into it. A `422 username_required` answer SHALL reveal the field with an inline message; `401 invalid_credentials` and `429` SHALL keep the existing generic handling and `401 totp_required` the existing TOTP step. The request SHALL omit `username` when the field is hidden or blank, and after a successful sign-in the client SHALL remember the typed username (and forget the stored one when none was typed). The guest block and the bootstrap screen SHALL remain unchanged, and the bootstrap screen SHALL NOT gain a username field.
 
 #### Scenario: Submit the password form
 
 - **WHEN** the username field is hidden or blank
 - **THEN** the request omits the username
 - **WHEN** login succeeds
-- **THEN** the client remembers the typed username in `codex-lb.last-username`, or clears it if none was typed
+- **THEN** the client clears the remembered username if the session reports a hidden field or no username was typed, and otherwise remembers the typed username in `codex-lb.last-username`
 - **AND** the visible username field has a username-and-password prompt
 - **WHEN** sign-in requires TOTP, returns invalid credentials, or is rate limited
 - **THEN** the form follows the corresponding existing sign-in step or error path
@@ -4355,6 +4408,8 @@ The password form SHALL use the session's `login.usernameField` hint and the rem
 - **GIVEN** `login.usernameField` is `hidden` and `alice` is remembered
 - **WHEN** the login form renders
 - **THEN** the username field is shown with `alice`
+- **WHEN** that sign-in succeeds and the session still reports `hidden`
+- **THEN** the remembered username is forgotten and the next render shows the password field alone
 
 #### Scenario: Server demands a username
 
@@ -4390,14 +4445,14 @@ The auth store SHALL derive the disclosure tier with `resolveDisclosureTier(acce
 
 ### Requirement: Header account menu tiering
 
-The header SHALL keep its Logout control for an individual install or a session without a user. On team and enterprise installs, a signed-in account receives a keyboard-operable menu with the visible account and role as its accessible name. The mobile navigation sheet retains Logout wherever logout is available.
+On the `individual` tier, or whenever the session has no `user`, the header SHALL render today's Logout button unchanged. On the `team` or `enterprise` tier with a signed-in account the header SHALL instead render an avatar chip showing `username · role name` that opens a menu with: My password (opens the existing change-password dialog), My two-factor (only when the Access card would render the TOTP card — password management enabled and an active password session, regardless of the `write` alias, so a Viewer manages its own two-factor; navigates to `/settings#access`, which opens the Access card on the person's own controls where the TOTP card lives; the card also selects that tab for the TOTP card's own `#totp` anchor), Invite teammate (only when the session grants `users:manage`; navigates to `/settings#access-people`), Log out everywhere (`POST /api/dashboard-auth/logout-all`, then least-privilege reset and session refresh), and Log out. The mobile navigation sheet SHALL keep its Logout entry on every tier. The chip's accessible name SHALL be its visible text and the menu SHALL be keyboard operable. Individual-tier copy SHALL NOT contain the words user, role, SSO, SCIM, IdP or RBAC.
 
 #### Scenario: Choose an account action
 
 - **WHEN** a signed-in account opens its menu
 - **THEN** My password opens the password dialog, Log out everywhere calls `POST /api/dashboard-auth/logout-all` and refreshes the cleared session, and Log out ends the current session
-- **AND** My two-factor is available when password management is enabled and the password session is active, including for a Viewer
-- **AND** the invitation action requires `users:manage`
+- **AND** My two-factor is available when password management is enabled and the password session is active, including for a Viewer, and opens the signed-in person’s controls at `/settings#access`
+- **AND** the invitation action requires `users:manage` and opens the People tab at `/settings#access-people`
 
 #### Scenario: Individual tier
 
@@ -4409,7 +4464,7 @@ The header SHALL keep its Logout control for an individual install or a session 
 
 - **GIVEN** the derived tier is `team`, the session has a `user`, and the TOTP card predicate holds
 - **WHEN** the chip is opened
-- **THEN** My password, My two-factor, Log out everywhere and Log out are offered
+- **THEN** My password, My two-factor, Invite teammate (with `users:manage`), Log out everywhere and Log out are offered
 
 #### Scenario: Account without an active password session
 
@@ -4423,7 +4478,433 @@ The header SHALL keep its Logout control for an individual install or a session 
 - **WHEN** the header renders
 - **THEN** the derived tier is `team` and the chip renders
 
+#### Scenario: Team tier without users:manage
+
+- **GIVEN** the derived tier is `team` and the session's account lacks `users:manage`
+- **WHEN** the chip is opened
+- **THEN** Invite teammate is not offered
+
 #### Scenario: Implicit admin
 
 - **GIVEN** a session without a `user` (trusted-header, disabled-auth or local bootstrap principal)
 - **THEN** the chip is never rendered regardless of tier
+
+#### Scenario: Viewer manages its own two-factor
+
+- **GIVEN** the derived tier is `team`, the session's account holds the viewer preset (no `write`), password management is enabled and the password session is active
+- **WHEN** the chip is opened
+- **THEN** My password and My two-factor are offered and Invite teammate is not
+
+### Requirement: Access card composition and tiering
+
+The Settings page SHALL render one Access card (`id="access"`) for everything about who can open the dashboard and how they sign in. The card SHALL render only for sessions holding `write` (the gate the four former cards shared). Its body SHALL follow the store's derived `tier` and `can('users:manage')` and nothing else:
+
+- On the `individual` tier the card SHALL render, above the four controls, one line: for a session with a `user` and `users:manage` the sentence "Only you are using this dashboard — sharing it with others? Each person gets their own sign-in, and you can see who changed what." with an **Invite a teammate** button that opens the invite dialog; for a session with `users:manage` but no `user` (implicit local admin) the sentence "To invite teammates, set a password first." with a **Set password** button that opens the existing password setup dialog. The line SHALL NOT render when the session lacks `users:manage` or when `authMode` is `disabled`. Individual-tier copy SHALL NOT contain the words user, role, SSO, SCIM, IdP or RBAC.
+- On the `team` or `enterprise` tier, for a signed-in account (`user` present, whether it signed in with a password or through the reverse proxy) with `users:manage`, the card SHALL render two tabs, **People** and **My sign-in**; People SHALL be selected by default and SHALL contain the People tab, My sign-in SHALL contain the four controls.
+- On the `team` or `enterprise` tier otherwise — no `users:manage`, or no account (implicit local admin, disabled-auth principal, or a trusted-header request without an account) — the card SHALL render the four controls only (no tabs, no invite entry), because the backend answers `409 admin_account_required` to account-less principals.
+
+The invite dialog and the one-time invite link dialog SHALL be owned by the card (rendered outside the tier-dependent body) so that the first invite's tier flip cannot unmount them. Creating an account SHALL NOT refresh the session; the session SHALL be refreshed when the link dialog is dismissed, after which the card follows the new tier.
+
+The enterprise tier SHALL add nothing in this release.
+
+#### Scenario: Individual install
+
+- **GIVEN** a signed-in admin whose tier is `individual`
+- **WHEN** the Settings page renders
+- **THEN** the Access card shows the solo sentence and the Invite a teammate button
+- **AND** guest access, password, session and TOTP render inside the card in that order and nowhere else
+
+#### Scenario: Implicit local admin
+
+- **GIVEN** a session with `users:manage` and no `user`
+- **WHEN** the Access card renders
+- **THEN** the card shows "To invite teammates, set a password first." and a Set password button and no Invite a teammate button
+
+#### Scenario: Team with users:manage
+
+- **GIVEN** the tier is `team` and the session grants `users:manage`, with a password or a reverse-proxy account
+- **WHEN** the Access card renders
+- **THEN** People and My sign-in tabs are offered with People selected
+
+#### Scenario: Team member without users:manage, or without an account
+
+- **GIVEN** the tier is `team` and the session lacks `users:manage`, or has no `user`
+- **WHEN** the Access card renders
+- **THEN** only the four sign-in controls render, with no tabs and no invite entry
+
+#### Scenario: First invite survives the tier flip
+
+- **GIVEN** an individual install
+- **WHEN** the admin creates the first invite from the solo line
+- **THEN** the one-time link stays on screen, the tier is still `individual` until the link dialog is dismissed
+- **AND** dismissing it refreshes the session and the card shows the People tab with the new row
+
+### Requirement: People tab
+
+The People tab SHALL list every account from `GET /api/dashboard-users` with: display name (username underneath when a display name exists) and a "you" marker on the signed-in account's row; the role as a badge whose hover content lists the role's grants from `GET /api/dashboard-roles` described through `GET /api/dashboard-roles/permissions` (`own` grants suffixed "(own only)"); status (Active, Disabled, or Invited with "Invite expires <relative>" / "Invite expired"); last sign-in (or Never); sign-in method (Password when a password is set, plus a two-factor marker when TOTP is configured). Header actions SHALL be **Invite** (opens the invite dialog), **Pending invites (N)** only when N > 0 (opens the pending-invites sheet), and a quiet **View roles** link (opens the roles sheet). A sign-in requirements line SHALL state whether TOTP is required for everyone at sign-in ("Two-factor is required for everyone at sign-in." / "Two-factor is not required for everyone at sign-in.") and SHALL point at the existing "Require TOTP on login" control (switching to My sign-in, or linking to `/settings#access` on the full page). Above that line, and only for a session holding `security:write`, the tab SHALL render a **Require two-factor for administrators** switch bound to `totpRequiredForAdminRole` from `GET /api/settings`, with the description "Admins and anyone whose role holds a privileged permission must set up two-factor before they can continue." followed, when `adminsWithoutTotpCount` is greater than zero, by "N administrator(s) will have to set up two-factor before they can continue." (already signed-in administrators are held at the enrolment gate on their next request, not at their next sign-in); toggling it SHALL call `PUT /api/settings` with the full form and the new `totpRequiredForAdminRole`, then invalidate the settings query; a `400 invalid_totp_config` answer SHALL be shown inline as "Set up your own two-factor first.", a `409 settings_conflict` answer SHALL additionally invalidate the settings query so the retry carries the fresh version, and any other refusal SHALL show the server message. No other requirement control SHALL be rendered. When more than eight rows are listed and the tab is inside the card, a **View full page** link to `/settings/access` SHALL render.
+
+Row actions SHALL offer only what the server honours: for active or disabled rows — Change role (dialog whose options are the roles in the session's `assignableRoleIds`, opening on the row's current role), Rename (dialog taking a new username, `PATCH /api/dashboard-users/{id}` with `username`), Disable or Enable, Reset two-factor (only when TOTP is configured), Log out everywhere, Delete (confirmation dialog); for invited rows — Copy new link (`POST …/invite`, the new link shown once) and Revoke invite (`DELETE …/invite`). The signed-in account's own row SHALL offer Log out everywhere only, and that action SHALL call the store's `logoutEverywhere()` (a client logout) rather than the admin endpoint. No row SHALL have actions withheld because of the account it is: the account the install bootstrapped SHALL offer the same menu as any other row, and its refusals SHALL come from the server like everyone else's. The TOTP requirement line SHALL read the configured policy from the dashboard settings (`totpRequiredOnLogin` in `GET /api/settings`), not the session's per-login challenge flag, on the card and on `/settings/access`. While that request is pending or has failed the policy is unknown: the line SHALL show a loading state or an error with a retry control instead of a statement, and the administrator switch SHALL NOT render. Every refusal returned by the server (`last_admin_protected`, `insufficient_delegation`, `self_modification_forbidden`, `invite_pending`, `invite_not_pending`, `admin_account_required`, `user_not_active`, `user_not_found`, `role_not_assignable`, `username_taken`, `email_taken`, `credential_required`) SHALL be shown inline in the tab's own words (cleared when the next action starts); any other error SHALL show the server message. Errors from the pending-invites sheet SHALL be shown inside the sheet. After every mutation the client SHALL invalidate the users, invites and roles queries (also on `409 invite_not_pending`) and, except for account creation, refresh the session, so that the card falls back to the individual body when the install returns to one account.
+
+#### Scenario: Rows and markers
+
+- **GIVEN** an admin `admin` (self, TOTP configured), an operator `ops` with display name and an invited viewer `lee`
+- **WHEN** the People tab renders
+- **THEN** the admin row shows "you", "Active", "Password" and the two-factor marker; the operator row shows the display name with the username underneath; the invited row shows "Invited", the expiry and "Never"
+- **AND** Pending invites (1) is offered
+
+#### Scenario: Row-action gating
+
+- **WHEN** the row menus open
+- **THEN** the self row offers only Log out everywhere; the operator row offers Change role, Rename, Disable, Log out everywhere and Delete; the invited row offers Copy new link and Revoke invite
+- **AND** signed in as the operator, the migrated `admin` row offers the same menu as the operator row, whatever the sign-in TOTP requirement is
+
+#### Scenario: Renaming from the row menu
+
+- **WHEN** Rename is used on the migrated `admin` row and a free name is submitted
+- **THEN** `PATCH /api/dashboard-users/{id}` is called with `username`, the table shows the new name, and a `409 username_taken` answer is shown inline as a taken-name message with the row unchanged
+
+#### Scenario: Unknown TOTP policy fails closed
+
+- **GIVEN** `GET /api/settings` fails or has not answered
+- **WHEN** the People tab renders
+- **THEN** no "required" / "not required" statement is shown (an error line with Retry, or a loading state, is)
+- **AND** Retry re-requests the settings
+
+#### Scenario: Server refusal shown inline
+
+- **WHEN** a disable request is answered `409 last_admin_protected`
+- **THEN** the tab shows "At least one active admin must remain." and the row is unchanged
+
+#### Scenario: Revoking the last invite
+
+- **GIVEN** a two-row team whose second row is an invite
+- **WHEN** the invite is revoked from the pending-invites sheet
+- **THEN** the sheet reads "No pending invites.", the row disappears, the Pending invites button is gone and the session is refreshed
+
+#### Scenario: Administrator two-factor switch
+
+- **GIVEN** a session holding `security:write` and settings reporting `adminsWithoutTotpCount: 2`
+- **WHEN** the People tab renders
+- **THEN** the switch "Require two-factor for administrators" is off and the hint "2 administrators will have to set up two-factor before they can continue." is shown next to the unchanged global statement
+- **WHEN** the switch is toggled
+- **THEN** `PUT /api/settings` is called with `totpRequiredForAdminRole: true` and the switch reflects the saved value
+
+#### Scenario: Administrator switch is hidden without security:write
+
+- **GIVEN** a session holding `users:manage` but not `security:write`
+- **WHEN** the People tab renders
+- **THEN** the global statement is shown and no administrator switch is rendered
+
+#### Scenario: Enable guard worded inline
+
+- **WHEN** toggling the switch is answered `400 invalid_totp_config`
+- **THEN** the tab shows "Set up your own two-factor first." and the switch stays off
+
+### Requirement: Invite dialog
+
+The invite dialog SHALL collect a username (required; letters, digits, dots, dashes and underscores, validated before the request), an optional display name and a role. The role options SHALL be exactly the roles whose ids are in the session's `assignableRoleIds`, each with a one-line description; Operator SHALL be preselected when assignable; choosing Admin SHALL show a warning line. When the session's access summary reports a single account and no pending invite, the dialog SHALL show the note "After this invite, the sign-in screen asks for a username. Yours is <username>." Submitting SHALL call `POST /api/dashboard-users`; on success the dialog SHALL replace the form with the invite link (`<origin>/invite/<token>`) shown exactly once, a copy button and the sentence "This link is shown once and expires in 24 hours." `username_taken` SHALL render as an inline field error; other refusals as a banner. No e-mail SHALL be sent or offered.
+
+#### Scenario: First invite
+
+- **GIVEN** an individual install
+- **WHEN** the dialog opens and a username is submitted
+- **THEN** Operator was preselected, the first-invite note was shown, and the link with the copy button replaces the form
+
+#### Scenario: Admin warning
+
+- **WHEN** Admin is chosen in the role select
+- **THEN** the warning line appears
+
+### Requirement: Pending invites and roles sheets
+
+The pending-invites sheet SHALL list `GET /api/dashboard-users/invites` with username, role name and expiry in a scrollable container, and per row **Copy new link** (rotates the token and shows the new link once) and **Revoke invite**; its errors SHALL render inside the sheet. The roles sheet SHALL be read-only: it SHALL show the preset roles in the order Admin, Operator, Member, Viewer, Guest, each with its one-line summary and its grants in plain words; Member SHALL be greyed with a "Coming later" badge; Guest SHALL be labelled "Anonymous, cannot be assigned"; the sheet SHALL state "There are five built-in roles. They cannot be changed." and SHALL offer no clone, edit or create control.
+
+#### Scenario: Roles sheet content
+
+- **WHEN** View roles is activated
+- **THEN** the five preset cards render in order with their grants, Member is marked Coming later, Guest is marked as not assignable, and no editing control exists
+
+### Requirement: Access full page route
+
+`/settings/access` SHALL render the People tab as a page (title, link back to Settings, no card chrome, no "View full page" link) for signed-in accounts holding `users:manage`, on every tier and whatever the sign-in method, and SHALL redirect every other session (no `users:manage` or no `user`) to `/settings`. The route SHALL NOT be a navigation item; the core navigation stays at five items.
+
+#### Scenario: Manager on the individual tier
+
+- **GIVEN** a `users:manage` holder whose tier is `individual`
+- **WHEN** `/settings/access` opens
+- **THEN** the People page renders
+
+#### Scenario: Non-manager
+
+- **GIVEN** a session without `users:manage`
+- **WHEN** `/settings/access` opens
+- **THEN** the app redirects to `/settings`
+
+### Requirement: Access card deep links
+
+`/settings#access` SHALL scroll to the Access card and, when tabs are shown, select My sign-in; `/settings#access-people` SHALL scroll to the card and select People. A tab activated by click SHALL stay selected only for the current history entry: any navigation (a new location key, even with an unchanged hash) SHALL re-apply the hash rule. The tabs SHALL be accessible tabs (`tablist`/`tab`/`tabpanel` with keyboard navigation). The TOTP card's own anchor `/settings#totp` SHALL also select My sign-in, so the anchor keeps working once the card sits inside a tab. The helper SHALL live in `features/settings/advanced-settings-deeplink.ts` next to the Advanced group's deep-link rule. The header account menu targets are specified in "Header account menu tiering".
+
+#### Scenario: Hash selects the tab
+
+- **GIVEN** a team-tier manager
+- **WHEN** `/settings#access-people` opens
+- **THEN** the card is scrolled into view with People selected
+- **AND** `/settings#access` opens it with My sign-in selected
+
+### Requirement: Dashboard controls follow the permission their route demands
+
+Every page, section and control whose backend route requires a specific permission SHALL be gated on that permission through the store's `can(permission)` / `usePermission(permission)` selectors, never on the coarse `write` alias or on the wire role `admin` (which every signed-in account carries). In particular: the Conversations view, the request-detail user agent, client IP and conversation fields and the request archive panel follow `conversations:read`; the account credential **Export** action follows `accounts:export`; account actions (pause, resume, probe, warm-up, routing policy, reset) follow `accounts:write`; the API-key page, its queries and the request-log API-key filter follow `api_keys:read` while its create, edit, regenerate, enable/disable and delete controls follow the coarse `write` alias those routes still check (a session with `api_keys:read` alone sees the list without them); guest access, session length, the "Require TOTP on login" toggle, the API-key auth and quota-privacy toggles, firewall entries and proxy endpoint creation follow `security:write`; upstream-proxy administration follows `ops:write`. A session holding `write` without `security:write` (the operator preset) SHALL see the security controls read-only or not at all — never a control that answers `403`: guest access and session length are not rendered, the TOTP card renders the personal enable/disable controls without the requirement toggle, the API-key auth and quota-privacy toggles and the firewall form are disabled, the **Add endpoint** button is disabled. A session with the viewer preset SHALL see the read-only surface a guest sees (Request Logs without Conversations, masked identities, the administrator-only notice on the APIs page, no Access, API-key, upstream-proxy or sticky-session sections) plus its own account menu. The personal password and TOTP controls follow the account, not the alias: they render for any session with password management enabled and an active password session (a Viewer included), the password card additionally for the implicit admin holding `write`; the Access card mounts when either `write` is held or such a personal session exists. Navigation items and their `requires` are unchanged.
+
+#### Scenario: Operator does not see the Conversations view
+
+- **GIVEN** a signed-in account whose permissions are the operator preset's
+- **AND** the URL contains `view=conversations`
+- **WHEN** the dashboard renders
+- **THEN** the effective view is Request Logs, the Conversations option is not offered and no conversation request is enabled
+- **AND** the request detail dialog shows neither User Agent, Client IP nor the archive panel
+
+#### Scenario: Operator sees security controls read-only
+
+- **GIVEN** the same session on the Settings page
+- **THEN** the API-key auth and quota-privacy toggles are disabled while key management stays enabled
+- **AND** after expanding Advanced settings the firewall section is disabled and the upstream-proxy **Add endpoint** button is disabled while pool controls stay enabled
+- **AND** the Access card shows the password and TOTP controls only, without guest access or session length, and the TOTP card offers no "Require TOTP on login" toggle
+
+#### Scenario: Export follows accounts:export
+
+- **WHEN** the account actions render for a session without `accounts:export`
+- **THEN** no Export button is rendered
+- **AND** it is rendered for a session holding `accounts:export`
+
+#### Scenario: Viewer navigation
+
+- **GIVEN** a session whose permissions are the viewer preset's
+- **WHEN** the header renders
+- **THEN** Dashboard, Reports, Accounts, APIs and Settings are offered, as for a guest
+
+#### Scenario: Viewer keeps its own sign-in controls
+
+- **GIVEN** a fully signed-in Viewer (password management enabled, active password session, no `write`)
+- **WHEN** the Settings page renders
+- **THEN** the Access card renders with the password and TOTP controls only, and the API-key section does not render
+- **AND** the header account menu offers My password and My two-factor but not Invite teammate
+
+#### Scenario: api_keys:read without the write alias
+
+- **GIVEN** a session granting `api_keys:read` but not the `write` alias
+- **WHEN** the APIs page renders
+- **THEN** the key list and overview render and no create, edit, regenerate, enable/disable or delete control is offered
+
+### Requirement: Pending identity screen
+
+`/auth/pending` SHALL be a public route rendered by `AuthGate` before the login branch. It SHALL show "Your account is not ready yet", explain that the proxy recognised the person but the dashboard has no account for them, and offer **Try again** (refreshes the session) and **Logout**; when `login.providers` lists `password` and `localPasswordConfigured` is true it SHALL also render the local login form so the break-glass admin can sign in behind the proxy. `AuthGate` SHALL render the same screen — and navigate to `/auth/pending` — whenever the session reports `login.pendingIdentity` for an unauthenticated caller, except on other public routes (`/invite/:token`, `/login…`), which keep their URL. The URL alone renders the pending screen only on a `trusted_header` install. The router SHALL map `/auth/pending` to the dashboard for an authenticated session so a retry after provisioning lands in the app.
+
+#### Scenario: Refused proxy identity
+
+- **WHEN** the session response carries `login.pendingIdentity: true` and `authenticated: false`
+- **THEN** the pending screen renders instead of the login form and Try again refreshes the session
+- **AND** with `localPasswordConfigured` true the local login form renders beneath it
+
+#### Scenario: Public routes are not redirected
+
+- **WHEN** a pending-identity session opens `/invite/abc123`
+- **THEN** the invite screen renders and the URL is unchanged
+
+#### Scenario: Signed in on the pending route
+
+- **WHEN** an authenticated session opens `/auth/pending`
+- **THEN** the router redirects to `/dashboard`
+
+### Requirement: Invite dialog password-less option
+
+When `login.providers` contains a provider other than `password`, the invite dialog SHALL offer **Add without a password** (naming the provider's label) with an **Identity the proxy sends** field; submitting with it checked SHALL post `ssoOnly: true` and `expectedIdentity: {provider, providerKey, subject}` (subject trimmed, required) and, on `invite: null`, SHALL close with a confirmation toast, refresh the session and show no link dialog. Without a non-password provider the option SHALL NOT render. The pending-invites sheet and the People row menu SHALL mark SSO-only rows ("Awaiting first sign-in through the proxy" instead of an expiry) and SHALL NOT offer **Copy new link** for them. The Password card SHALL derive "a password exists" from `localPasswordConfigured`, not from `passwordRequired`, so a reverse-proxy account without a local password sees **Set password** rather than **Login to manage**.
+
+#### Scenario: Reverse-proxy team adds a colleague
+
+- **GIVEN** the session lists the `trusted_header` provider
+- **WHEN** the admin checks Add without a password, enters `sarah@example.com` and submits
+- **THEN** the request carries `ssoOnly` and the expected identity and no invite link is shown
+
+### Requirement: Step-up dialog with transparent retry
+
+The API client SHALL own the step-up flow: when a request answers `403 step_up_required` it SHALL open the one shared step-up dialog with the fields named by `details.methods` (a password field for `password`, a six-digit authenticator field for `totp`, both when both are listed), call `POST /api/dashboard-auth/step-up` with what was entered, refresh the session on success, and replay the original request exactly once, returning the replayed response to the caller; cancelling SHALL reject the original call with the `step_up_required` error and SHALL NOT retry. A `step_up_required` answered by the replay SHALL be thrown, not looped. Concurrent gated requests SHALL wait on the same dialog and share its answer. When a request answers `403 step_up_unavailable` the client SHALL show a toast titled "Confirmation not possible" with the enrol-two-factor-or-set-a-password explanation and an action that opens `/settings#access`, and SHALL throw the error. Any other `403` SHALL be left untouched. The dialog SHALL be mounted once in the application shell; the store SHALL keep the session's `stepUp` block.
+
+#### Scenario: Saving a security setting asks once and completes
+
+- **GIVEN** a password account whose step-up is stale
+- **WHEN** it saves a security setting and the API answers `403 step_up_required` with `methods: ["password"]`
+- **THEN** the dialog shows only a password field, and after a correct password the save completes without the caller seeing an error
+
+#### Scenario: Account without a factor
+
+- **WHEN** a request answers `403 step_up_unavailable`
+- **THEN** the toast with the enrol-two-factor message and the My sign-in action is shown and the request fails
+
+### Requirement: My sign-in TOTP control for every account
+
+The Access card's My sign-in tab SHALL render the TOTP control for any signed-in account (`user` present) as well as for a password session, so a reverse-proxy account without a password can enrol the authenticator it needs for step-up. The control's configured/not-configured state SHALL follow the session's `totpConfigured` (the account's own secret), not the settings row.
+
+#### Scenario: Reverse-proxy account enrols
+
+- **GIVEN** a trusted-header account with `passwordSessionActive` false and `totpConfigured` false
+- **WHEN** the My sign-in tab renders
+- **THEN** the TOTP control offers Enable TOTP
+
+### Requirement: Organisation settings group
+
+The Settings page SHALL render a collapsed **Organisation** group (`id="organisation"`) after the Advanced settings group, reusing the Advanced group's component so that collapsing genuinely unmounts its children. It SHALL render for every session holding `security:write` — this is where a single-person install first meets the company-login machinery, so the one line is the discovery surface and is drawn before anything is configured. Visibility SHALL be derived from the permission alone, a fact the session already carries: it SHALL NOT depend on `accessSummary`, which is absent for a principal without `users:manage`, and SHALL NOT depend on any request, because none may be issued while the group is collapsed.
+
+While nothing is configured the collapsed line SHALL read as one plain sentence about what the group is for — "Organisation — company login, automatic account management, audit export" — and SHALL NOT contain the words user, role, SSO, SCIM, IdP or RBAC, in any casing. Once `accessSummary` reports something configured (a non-password provider, role mappings, custom roles, SCIM tokens, audit sinks, or a tightened local login policy) the same line SHALL become a status summary of what is on; the summary SHALL name features, not role names, and SHALL obey the same word ban. Expanding SHALL take one interaction and SHALL mount the child cards in order: reverse-proxy card, then group-to-role rules card. A `#organisation` hash SHALL expand the group and scroll to it, through the existing deep-link helper.
+
+The roles both cards offer SHALL be read from `GET /api/role-mappings/assignable-roles` — the read gated by the same `security:write` that gates this group — and NOT from the `users:manage` roles list, so a session holding `security:write` without `users:manage` can still name and choose what its rules hand out. That list already contains exactly the roles the caller may delegate, so the group SHALL NOT filter it again against session state (`assignableRoleIds` is empty for such a session) and SHALL NOT issue the `users:manage` roles request.
+
+The group's trigger SHALL have its own accessible name; the Advanced group's trigger name SHALL be unchanged by the component becoming reusable.
+
+#### Scenario: Nothing configured
+
+- **GIVEN** a signed-in admin holding `security:write` on an install where none of this is configured (no non-password sign-in method is active and there are no rules)
+- **WHEN** the Settings page renders
+- **THEN** the Organisation group shows one collapsed line reading "Organisation — company login, automatic account management, audit export"
+- **AND** that line contains none of the words user, role, SSO, SCIM, IdP or RBAC
+
+#### Scenario: Something configured
+
+- **GIVEN** the same install after one group-to-role rule exists
+- **WHEN** the Settings page renders
+- **THEN** the collapsed line summarises what is on (company login set up, N sign-in rules) and still contains none of the banned words
+
+#### Scenario: No sign-in method to configure
+
+- **GIVEN** an install whose provider rows contain no reverse-proxy row
+- **WHEN** an admin expands the group
+- **THEN** the group says there is no company sign-in method to configure yet, and neither card is rendered
+
+#### Scenario: Permission gate
+
+- **GIVEN** a session without `security:write`
+- **WHEN** Settings renders on a reverse-proxy install
+- **THEN** no Organisation group is rendered and no organisation request is issued
+
+#### Scenario: security:write without users:manage still sees the group
+
+- **GIVEN** a session holding `security:write` whose `accessSummary` is absent
+- **WHEN** Settings renders on a reverse-proxy install
+- **THEN** the Organisation group renders with the unconfigured one-liner
+
+#### Scenario: security:write without users:manage can still choose a role
+
+- **GIVEN** the same session, whose `assignableRoleIds` is empty and which may not read the roles list
+- **WHEN** it expands the group
+- **THEN** the role pickers are enabled and offer exactly the roles `GET /api/role-mappings/assignable-roles` returned, and the rules and provider controls are editable
+
+#### Scenario: Deep link expands the group
+
+- **WHEN** the person opens `/settings#organisation`
+- **THEN** the group is expanded and scrolled into view, and the Advanced group stays collapsed
+
+### Requirement: Reverse-proxy card
+
+Inside the Organisation group, the reverse-proxy card SHALL render whenever a `trusted_header` provider row exists (the built-in row seeded by the provider migration), and SHALL describe the install neutrally — it states how sign-ins arrive today and what each control does, and SHALL NOT imply that a solo or Authelia install is misconfigured. It SHALL show the identity header name and the groups header name as READ-ONLY values with the note that they are set via `CODEX_LB_DASHBOARD_AUTH_PROXY_*`; it SHALL NOT offer an edit control for them. Editable, through `PATCH /api/auth-providers/{id}`: the role an unknown arrival gets (including "refuse"), the role someone matching no rule falls back to (including "disable"), link-by-e-mail, and pausing automatic role updates for this login method. Role choices SHALL use the shared role picker. When the unknown-arrival role is an admin-level preset the card SHALL show a quiet amber note recommending a lower role or refusal, phrased as advice and not as an error. Refusals SHALL be shown inline in the card's own words: `insufficient_delegation`, `role_not_assignable`, `admin_account_required`; step-up is handled by the shared interceptor and needs no control here.
+
+#### Scenario: Header names are shown, not edited
+
+- **WHEN** the card renders
+- **THEN** the identity and groups header names are shown as text with the environment-variable note and no input for them
+
+#### Scenario: Editable knobs save
+
+- **WHEN** the admin turns on link-by-e-mail and then pausing automatic role updates
+- **THEN** each control sends its own `PATCH /api/auth-providers/{id}` carrying only the field it owns (`linkByEmail`, then `skipRoleSync`) and the card reflects the saved values
+
+#### Scenario: Delegation refusal is explained
+
+- **GIVEN** a `PATCH /api/auth-providers/{id}` that answers `403 insufficient_delegation`
+- **WHEN** the card handles it
+- **THEN** it shows its own sentence for the refusal, not the raw server message, and the control still shows the saved value
+
+### Requirement: Group-to-role rules card
+
+Inside the Organisation group, the group-to-role rules card SHALL list the rules of the reverse-proxy provider from `GET /api/role-mappings` in priority order, the winner first, each row showing what it matches (a group name, or an e-mail domain) and the role it gives, with edit and delete actions. The order SHALL be changeable with keyboard-reachable Move up / Move down controls (pointer dragging MAY be offered in addition), and a reorder SHALL be written as one `PUT /api/role-mappings/order` carrying the whole order, so a cancelled interaction never leaves a partial order. Adding a rule SHALL use the shared role picker.
+
+With no rules the card SHALL show one honest empty state that says what actually happens today: "Everyone arriving through company login is refused." when the provider refuses unknown arrivals, and "Everyone arriving through company login is admitted as `<role>`." when it admits them (the shipped D10 default). It SHALL NOT promise a refusal the backend would not perform. Alongside it the card SHALL offer a one-click quick-add of "everyone at `<e-mail domain>` as `<role>`", the domain pre-filled from the domain most of the recent refusals came from — the only evidence the dashboard holds about who is knocking — and editable. Before the FIRST rule is saved the card SHALL state that accounts this login method created are re-evaluated the next time each person arrives, and that anyone matching no rule moves to the fall-back role shown on the reverse-proxy card.
+
+The card header SHALL show "N refused sign-ins in the last 7 days" with a **view** action opening a sheet that lists those entries (when, which identity), counted from `GET /api/audit-logs` filtered on `action=login_failed`, `reason=unknown_identity` and the last seven days, whenever N is greater than zero. Because that read is gated on `audit:read`, a session without it SHALL see neither the line nor the action and SHALL NOT issue the request; the rules themselves stay editable. Neither the count nor the sheet SHALL be requested while the group is collapsed. `#organisation-refused` SHALL expand the group with that sheet already open.
+
+#### Scenario: Empty state is honest
+
+- **GIVEN** a reverse-proxy install with no rules whose provider admits unknown arrivals as Admin
+- **WHEN** the group is expanded
+- **THEN** the card reads "No rules yet." with "Everyone arriving through company login is admitted as Admin." and offers the quick-add pre-filled with the domain most of the recent refusals came from
+- **AND** on a provider that refuses unknown arrivals the same card reads "Everyone arriving through company login is refused."
+
+#### Scenario: Quick-add writes one rule
+
+- **WHEN** the admin accepts the quick-add with the member role
+- **THEN** one `POST /api/role-mappings` carries `claimName: "email_domain"` and that domain, and the row appears in the list
+
+#### Scenario: First rule warns about re-evaluation
+
+- **WHEN** the admin is about to save the first rule
+- **THEN** the card states that existing accounts created by this login method are re-evaluated and that unmatched ones move to the fall-back role
+
+#### Scenario: Reordering is one write
+
+- **GIVEN** three rules
+- **WHEN** the admin moves the last one up twice with the keyboard
+- **THEN** the list shows the new order and exactly one `PUT /api/role-mappings/order` per interaction carries the full order
+
+#### Scenario: Refused sign-ins with audit access
+
+- **GIVEN** four `login_failed` rows with `reason=unknown_identity` in the last week and a session holding `audit:read`
+- **WHEN** the card renders
+- **THEN** the header shows "4 refused sign-ins in the last 7 days" with a view action that opens a sheet listing the four identities
+- **AND** with no such rows the header shows no refusal line at all
+
+#### Scenario: Refused sign-ins without audit access
+
+- **GIVEN** the same rows and a session without `audit:read`
+- **WHEN** the card renders
+- **THEN** no refusal line is shown, no audit request is issued, and the rules stay editable
+
+### Requirement: Role picker lists presets first
+
+Every control that hands out a role — the invite dialog, the People tab's role change, the reverse-proxy card and the rules card — SHALL use one shared picker. It SHALL list the presets first, in the fixed preset order, each marked with a lock icon meaning "built in, cannot be edited", and SHALL list custom roles after them under their own heading ONLY when at least one custom role exists; an install with no custom role SHALL see no such heading and no hint of the concept. Options SHALL be limited to the roles the session may delegate (`assignableRoleIds`), so a choice the server would refuse is never offered.
+
+#### Scenario: Presets only
+
+- **GIVEN** an install with no custom roles
+- **WHEN** any role picker is opened
+- **THEN** the presets are listed in preset order with a lock marker and there is no custom-roles heading
+
+#### Scenario: Custom roles appear once one exists
+
+- **GIVEN** one custom role
+- **WHEN** a role picker is opened
+- **THEN** the presets are listed first, then the custom role under its own heading
+
+#### Scenario: Only delegable roles are offered
+
+- **GIVEN** a session whose `assignableRoleIds` excludes the admin preset
+- **WHEN** a role picker is opened
+- **THEN** the admin preset is not offered
+
+### Requirement: Externally managed roles in the People tab
+
+A row whose account has `roleSource` other than `manual` SHALL carry a quiet badge saying its role comes from the company login, and its role change action SHALL open a confirmation explaining that the login method manages this role and that taking over pins it manually; confirming SHALL send `force: true`. A `409 role_managed_externally` returned to a change made without confirmation SHALL be shown in the tab's own words with the take-over offered, not as a raw server message.
+
+#### Scenario: Managed account is marked
+
+- **GIVEN** an account with `roleSource: "mapping"`
+- **WHEN** the People tab renders
+- **THEN** its row carries the managed-by-company-login badge
+
+#### Scenario: Taking over asks first
+
+- **WHEN** an admin changes that account's role
+- **THEN** a confirmation explains the take-over, and confirming sends `force: true` and refreshes the list with the badge gone
+
+#### Scenario: A refusal is explained
+
+- **GIVEN** a change that answers `409 role_managed_externally`
+- **WHEN** the tab handles it
+- **THEN** it shows its own sentence with the take-over action and no raw server message
