@@ -11,7 +11,7 @@ The system SHALL decide whether a dashboard install requires sign-in, who a sess
 - **THEN** it is served as the implicit admin with no user id
 - **AND** a remote request without guest access is refused with `bootstrap_required`
 
-#### Scenario: Legacy credential columns are not consulted
+#### Scenario: Authentication reads account credentials
 
 - **GIVEN** `dashboard_settings.password_hash` is set but no active account holds a password
 - **WHEN** the session dependency evaluates a local request

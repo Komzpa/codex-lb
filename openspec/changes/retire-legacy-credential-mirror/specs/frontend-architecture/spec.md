@@ -65,6 +65,16 @@ Row actions SHALL offer only what the server honours: for active or disabled row
 
 The login form SHALL follow the session's `login.usernameField` hint. When it is `hidden` the form SHALL render only the password field plus a link labelled to sign in with a different account that reveals the username field. When it is `shown` the username field SHALL render above the password field, prefilled from `localStorage["codex-lb.last-username"]` and empty when nothing is stored. A remembered username SHALL keep the field visible even when the hint is `hidden`, and the client SHALL forget the remembered username after a successful sign-in whose session reports `login.usernameField` as `hidden`, so an install that returns to a single account shows the field at most once more and is password-only from the next visit; the rule MUST NOT compare the remembered name against any particular username, because the account the install bootstrapped may be renamed. Whenever the username field is visible the form's subtitle SHALL ask for username and password; the password-only form keeps today's sentence. Revealing the field (link or `username_required`) SHALL move focus into it. A `422 username_required` answer SHALL reveal the field with an inline message; `401 invalid_credentials` and `429` SHALL keep the existing generic handling and `401 totp_required` the existing TOTP step. The request SHALL omit `username` when the field is hidden or blank, and after a successful sign-in the client SHALL remember the typed username (and forget the stored one when none was typed). The guest block and the bootstrap screen SHALL remain unchanged, and the bootstrap screen SHALL NOT gain a username field.
 
+#### Scenario: Submit the password form
+
+- **WHEN** the username field is hidden or blank
+- **THEN** the request omits the username
+- **WHEN** login succeeds
+- **THEN** the client clears the remembered username if the session reports a hidden field or no username was typed, and otherwise remembers the typed username in `codex-lb.last-username`
+- **AND** the visible username field has a username-and-password prompt
+- **WHEN** sign-in requires TOTP, returns invalid credentials, or is rate limited
+- **THEN** the form follows the corresponding existing sign-in step or error path
+
 #### Scenario: Single-account install
 
 - **GIVEN** `login.usernameField` is `hidden` and nothing is remembered
@@ -78,7 +88,7 @@ The login form SHALL follow the session's `login.usernameField` hint. When it is
 - **WHEN** the login form renders
 - **THEN** the username field is shown with `alice`
 
-#### Scenario: Remembered username prevents flapping, then converges
+#### Scenario: Remembered username prevents flapping
 
 - **GIVEN** `login.usernameField` is `hidden` and `alice` is remembered
 - **WHEN** the login form renders

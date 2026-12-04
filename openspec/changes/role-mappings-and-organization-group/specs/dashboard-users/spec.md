@@ -10,7 +10,7 @@
 - **WHEN** each disables the other at the same time
 - **THEN** exactly one request answers `200`, the other `409 last_admin_protected`, and one active admin remains
 
-#### Scenario: Compat admin keeps role and status
+#### Scenario: Updating the migrated admin role or status
 
 - **WHEN** any caller changes the `admin` account's role or status
 - **THEN** the response is `409 compat_user_locked`, while a display-name edit succeeds

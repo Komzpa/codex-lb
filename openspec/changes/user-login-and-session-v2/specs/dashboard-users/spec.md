@@ -4,7 +4,7 @@
 
 From this change on, `dashboard_users` SHALL be the only source the system reads for dashboard credentials and account state: password hashes, TOTP secrets and replay counters, `status`, and `session_generation`. The legacy `dashboard_settings` credential columns (`password_hash`, `totp_secret_encrypted`, `totp_last_verified_step`) SHALL be a write-only mirror of the compat `admin` account: every credential write to that account MUST update the legacy columns in the same transaction (password set, password/TOTP clear, TOTP secret set/clear, replay counter advance — which MUST succeed on both rows or on neither), and no other account MUST ever be mirrored. First-run password setup MUST create the compat `admin` account, or re-arm an existing credential-less one, only when no active account can already sign in; that decision MUST be taken from `dashboard_users` alone, and the legacy columns MUST then be overwritten with the new credential (a stale legacy hash left by a previous-release replica MUST NOT block setup).
 
-#### Scenario: Compat admin writes reach both rows
+#### Scenario: Writing credentials for the bootstrap account
 
 - **WHEN** the `admin` account changes its password
 - **THEN** `dashboard_users.password_hash` and `dashboard_settings.password_hash` hold the same new hash
@@ -14,7 +14,7 @@ From this change on, `dashboard_users` SHALL be the only source the system reads
 - **WHEN** an account other than `admin` sets a TOTP secret
 - **THEN** `dashboard_settings.totp_secret_encrypted` is unchanged
 
-#### Scenario: Stale legacy hash does not block setup
+#### Scenario: Setting up an install with no accounts
 
 - **GIVEN** `dashboard_settings.password_hash` is set and no account exists
 - **WHEN** `POST /api/dashboard-auth/password/setup` is called

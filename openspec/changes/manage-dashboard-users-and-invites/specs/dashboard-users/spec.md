@@ -48,7 +48,7 @@ The dashboard SHALL expose `/api/dashboard-users` gated by `users:manage`. `GET 
 - **WHEN** each disables the other at the same time
 - **THEN** exactly one request answers `200`, the other `409 last_admin_protected`, and one active admin remains
 
-#### Scenario: Compat admin keeps role and status
+#### Scenario: Updating the migrated admin role or status
 
 - **WHEN** any caller changes the `admin` account's role or status
 - **THEN** the response is `409 compat_user_locked`, while a display-name edit succeeds
@@ -75,7 +75,7 @@ The dashboard SHALL expose `/api/dashboard-users` gated by `users:manage`. `GET 
 
 `DELETE /api/dashboard-users/{id}` SHALL refuse the caller's own account with `409 self_modification_forbidden`, the migrated compat `admin` account with `409 compat_user_locked`, and the last active admin-preset account with `409 last_admin_protected`, then apply `assert_can_act_on`. The DELETE of an account that counts as an active admin MUST be conditional on another active admin existing at that moment (a refused write rolls the whole transaction back). On success it SHALL deactivate the account's active keys with `deactivated_reason='owner_disabled'`, clear their `owner_user_id`, delete the account with its identities and invite, answer `204`, and audit `user_deleted` keeping the username as text.
 
-#### Scenario: Compat admin cannot be deleted
+#### Scenario: Deleting the migrated admin while another admin is active
 
 - **WHEN** any caller deletes the `admin` account
 - **THEN** the response is `409 compat_user_locked`

@@ -12,7 +12,7 @@
 
 `dashboard_users` SHALL be the only place the system reads or writes dashboard credentials and account state: password hashes, TOTP secrets and replay counters, `status`, and `session_generation`. No credential write MAY have a second destination: the legacy `dashboard_settings` credential columns are gone, nothing SHALL re-introduce a mirror, and the account's name MUST NOT decide whether a credential write happens. Advancing the TOTP replay counter MUST be a single conditional `UPDATE` of the account row (`totp_last_verified_step IS NULL OR totp_last_verified_step < :matched`) that MUST roll the transaction back and report a replay when it changes zero rows, so a code already consumed is refused and no partial write survives. First-run password setup MUST create the bootstrap account, or re-arm an existing bootstrap one that is **not an active account holding a password**, only when no active account can already sign in; that decision MUST be taken from `dashboard_users` alone.
 
-#### Scenario: A credential write touches one row
+#### Scenario: Writing credentials for the bootstrap account
 
 - **WHEN** the bootstrap account changes its password or sets a TOTP secret
 - **THEN** the account row carries the new value and no legacy credential mirror is written
@@ -24,6 +24,17 @@
 - **GIVEN** the account's replay counter is already at the step a submitted code matches
 - **WHEN** the code is verified again
 - **THEN** the call reports a replay, the counter does not move, and the transaction is rolled back
+
+#### Scenario: Other accounts are not mirrored
+
+- **WHEN** an account other than the bootstrap account sets a TOTP secret
+- **THEN** the secret is stored on that account alone
+
+#### Scenario: Setting up an install with no accounts
+
+- **GIVEN** the credential columns have been retired and no account exists
+- **WHEN** the first password is set through the setup endpoint
+- **THEN** the new bootstrap account holds the password and can sign in
 
 #### Scenario: Setup refused while an account can sign in
 
@@ -47,7 +58,7 @@
 - **WHEN** each disables the other at the same time
 - **THEN** exactly one request answers `200`, the other `409 last_admin_protected`, and one active admin remains
 
-#### Scenario: The migrated admin is an ordinary account
+#### Scenario: Updating the migrated admin role or status
 
 - **GIVEN** a second active admin exists
 - **WHEN** a caller changes the migrated `admin` account's role or status
@@ -99,7 +110,7 @@
 
 `DELETE /api/dashboard-users/{id}` SHALL refuse the caller's own account with `409 self_modification_forbidden` and the last active admin-preset account with `409 last_admin_protected`, then apply `assert_can_act_on`. No account SHALL be exempt from deletion for compatibility reasons; the account the install bootstrapped is deletable under exactly these rules. The DELETE of an account that counts as an active admin MUST be conditional on another active admin existing at that moment (a refused write rolls the whole transaction back). On success it SHALL deactivate the account's active keys with `deactivated_reason='owner_disabled'`, clear their `owner_user_id`, delete the account with its identities and invite, answer `204`, and audit `user_deleted` keeping the username as text.
 
-#### Scenario: The migrated admin can be deleted
+#### Scenario: Deleting the migrated admin while another admin is active
 
 - **GIVEN** a second active admin exists and local sign-in is not restricted
 - **WHEN** an admin deletes the migrated `admin` account

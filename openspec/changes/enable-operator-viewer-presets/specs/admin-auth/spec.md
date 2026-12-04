@@ -50,7 +50,7 @@ Turning `totp_required_on_login` or `totp_required_for_admin_role` from off to o
 - **WHEN** it sends `PUT /api/settings` with `totpRequiredForAdminRole: true`, or with `totpRequiredOnLogin: true`
 - **THEN** the response is `400 invalid_totp_config` and the setting is unchanged
 
-#### Scenario: Global requirement waits for the compat admin
+#### Scenario: Enabling global two-factor with an unenrolled migrated admin
 
 - **GIVEN** the migrated `admin` account has a password and no TOTP secret, and a second admin has enrolled
 - **WHEN** the second admin sends `PUT /api/settings` with `totpRequiredOnLogin: true`
@@ -96,19 +96,22 @@ TOTP secrets and replay counters SHALL be stored per account and operated on the
 
 ### Requirement: Sensitive dashboard routes are gated by their own permission
 
-The following routes MUST require the named permission at `all` scope, independent of the generic write gate:
+Sensitive dashboard operations MUST check the permission required for the resource at scope `all`. Requests that change a security setting also require the generic write gate.
 
-- `POST /api/accounts/{id}/export`, `POST /api/accounts/{id}/export/auth`, `POST /api/accounts/{id}/export/opencode-auth` → `accounts:export`
+#### Scenario: Check a sensitive operation
+
+- **WHEN** a principal requests one of the following operations
+- **THEN** the dashboard applies the indicated permission check
+
+- `POST /api/accounts/{id}/export/auth` → `accounts:export`
 - `GET /api/audit-logs` → `audit:read`
-- `GET /api/conversations`, `GET /api/conversations/`, `GET /api/conversations/{id}`, `GET /api/conversation-archive/files`, `GET /api/conversation-archive/records` → `conversations:read`
+- `GET /api/conversations`, `GET /api/conversations/`, `GET /api/conversations/{id}`, `GET /api/conversation-archive/records` → `conversations:read`
 - `GET /api/request-logs` with the `conversation_id` filter → `conversations:read`; request-log sensitive metadata (client IP, full user agent, conversation ID, archive lookup ID) MUST be included only for principals holding `conversations:read`
 - `GET /api/dashboard/overview`, `GET /api/dashboard/projections`, `GET /api/usage/summary`, `GET /api/usage/history`, `GET /api/usage/window` → `accounts:read`
 - `GET /api/models` → `dashboard:read`
 - Pure account mutations — `POST /api/accounts/import`, `PATCH /api/accounts/{id}`, `DELETE /api/accounts/{id}`, `POST /api/accounts/{id}/pause`, `POST /api/accounts/{id}/reactivate`, `POST /api/accounts/{id}/probe`, `PUT /api/accounts/{id}/alias`, `PUT /api/accounts/{id}/limit-warmup`, `PUT /api/accounts/{id}/routing-policy`, `POST /api/accounts/{id}/usage-reset-credits/consume`, `POST /api/accounts/{id}/rate-limit-reset-credits/consume`, `POST /api/oauth/start`, `POST /api/oauth/complete`, `POST /api/oauth/manual-callback` → `accounts:write` (in place of the coarse write alias, so a custom role granting `accounts:write` alone can operate accounts; a guest answers `403 permission_required` naming `accounts:write`)
 - `POST /api/firewall/ips`, `DELETE /api/firewall/ips/{ip}`, `POST /api/dashboard-auth/guest/password`, `DELETE /api/dashboard-auth/guest/password`, `POST /api/settings/upstream-proxy/endpoints` → `security:write`
-- `PUT /api/settings` → `security:write` in addition to the generic write gate when the request body **changes** any of `totp_required_on_login`, `totp_required_for_admin_role`, `api_key_auth_enabled`, `guest_access_enabled`, `dashboard_session_ttl_seconds`, or `hide_upstream_quota_from_api_keys` (a non-null value that differs from the stored setting); requests that re-send the stored values or omit these fields MUST remain authorized by the generic write gate alone, because the dashboard client submits the whole form on every save
-
-The Operator and Viewer presets, created through the invite flow and signed in as accounts, MUST observe this matrix end to end: an Operator's operational requests (account edits, API-key creation and listing, sticky sessions, upstream-proxy administration, non-security settings) succeed while the routes above answer `403 permission_required`; a Viewer's reads of the guest surface succeed with the same account-identity masking guests receive (it lacks `accounts:write`), its reads of inventories and topology answer `403 permission_required`, and every mutation answers `403` on a write-class gate.
+- `PUT /api/settings` → `security:write` in addition to the generic write gate when the request body **changes** any of `totp_required_on_login`, `totp_required_for_admin_role`, `local_login_policy`, `api_key_auth_enabled`, `guest_access_enabled`, `dashboard_session_ttl_seconds`, or `hide_upstream_quota_from_api_keys` (a non-null value that differs from the stored setting); requests that re-send the stored values or omit these fields MUST remain authorized by the generic write gate alone, because the dashboard client submits the whole form on every save
 
 #### Scenario: Write-capable principal cannot export credentials
 
@@ -144,7 +147,7 @@ The Operator and Viewer presets, created through the invite flow and signed in a
 - **GIVEN** an admin invited an account with the operator preset and the person accepted the invite
 - **WHEN** the operator updates an account alias, creates an API key and saves `stickyThreadsEnabled`
 - **THEN** each request succeeds
-- **AND** `GET /api/conversations`, `GET /api/audit-logs`, `POST /api/accounts/{id}/export`, `GET /api/dashboard-users`, `POST /api/firewall/ips` and `PUT /api/settings` changing `totpRequiredForAdminRole` answer `403 permission_required` naming the missing permission
+- **AND** `GET /api/conversations`, `GET /api/audit-logs`, `POST /api/accounts/{id}/export/auth`, `GET /api/dashboard-users`, `POST /api/firewall/ips` and `PUT /api/settings` changing `totpRequiredForAdminRole` answer `403 permission_required` naming the missing permission
 
 #### Scenario: Invited Viewer
 
@@ -152,4 +155,5 @@ The Operator and Viewer presets, created through the invite flow and signed in a
 - **WHEN** the viewer lists accounts
 - **THEN** the response is `200` with masked e-mail and no upstream account identifier
 - **AND** `GET /api/api-keys` answers `403 permission_required` (`api_keys:read`)
-- **AND** `PUT /api/settings` and `PUT /api/accounts/{id}/alias` answer `403 read_only_access`
+- **AND** saving settings answers `403 read_only_access`
+- **AND** changing an account alias answers `403 permission_required` for `accounts:write`
