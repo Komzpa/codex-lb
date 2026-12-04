@@ -117,6 +117,8 @@ describe("InviteAcceptScreen", () => {
     expect(
       await screen.findByText("This invite has expired. Ask the person who invited you for a new link."),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "You're invited" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Create your sign-in for this dashboard.")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
     expect(screen.queryByText("admin invited you to join as Operator.")).not.toBeInTheDocument();
   });
@@ -127,6 +129,8 @@ describe("InviteAcceptScreen", () => {
     expect(
       await screen.findByText("This invite has expired. Ask the person who invited you for a new link."),
     ).toBeInTheDocument();
+    expect(screen.queryByRole("heading", { name: "You're invited" })).not.toBeInTheDocument();
+    expect(screen.queryByText("Create your sign-in for this dashboard.")).not.toBeInTheDocument();
     expect(screen.queryByLabelText("Username")).not.toBeInTheDocument();
     expect(screen.queryByText(/Operator/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();

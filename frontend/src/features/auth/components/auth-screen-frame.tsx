@@ -6,7 +6,7 @@ import { cn } from "@/lib/utils";
 
 export type AuthScreenFrameProps = PropsWithChildren<{
   title?: string;
-  subtitle?: string;
+  subtitle?: string | null;
   className?: string;
 }>;
 
@@ -29,7 +29,9 @@ export function AuthScreenFrame({ title, subtitle, className, children }: AuthSc
           </div>
           <div>
             <h1 className="text-xl font-semibold tracking-tight">{title ?? t("auth.appTitle")}</h1>
-            <p className="mt-0.5 text-sm text-muted-foreground">{subtitle ?? t("auth.appSubtitle")}</p>
+            {subtitle !== null && (
+              <p className="mt-0.5 text-sm text-muted-foreground">{subtitle ?? t("auth.appSubtitle")}</p>
+            )}
           </div>
         </div>
         {children}

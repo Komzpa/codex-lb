@@ -82,6 +82,10 @@ export function InviteAcceptScreen({ token }: InviteAcceptScreenProps) {
     setServerSaysSignedIn(true);
   };
 
+  if (phase.kind === "expired") {
+    return <AuthScreenFrame title={t("auth.invite.expired")} subtitle={null} />;
+  }
+
   const showSignedIn = phase.kind === "form" && (signedInUser !== null || serverSaysSignedIn);
   const subtitle =
     phase.kind === "form"
@@ -99,8 +103,6 @@ export function InviteAcceptScreen({ token }: InviteAcceptScreenProps) {
             <p>{t("auth.invite.checking")}</p>
           </div>
         ) : null}
-
-        {phase.kind === "expired" ? <p className="text-sm text-muted-foreground">{t("auth.invite.expired")}</p> : null}
 
         {phase.kind === "error" ? (
           <div className="space-y-4">
