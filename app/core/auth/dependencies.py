@@ -52,13 +52,13 @@ from app.modules.api_keys.service import ApiKeyData, ApiKeyInvalidError, ApiKeys
 from app.modules.dashboard_auth.service import (
     DASHBOARD_SESSION_COOKIE,
     DashboardSessionState,
+    admits_password_fallback,
     get_dashboard_session_store,
     get_step_up_cookie_store,
-    is_local_password_session,
     session_clock,
 )
 from app.modules.dashboard_roles.service import resolve_role_grants
-from app.modules.dashboard_users.break_glass import break_glass_second_factor_required, local_login_admits
+from app.modules.dashboard_users.break_glass import break_glass_second_factor_required
 
 logger = logging.getLogger(__name__)
 
@@ -295,10 +295,10 @@ async def _password_fallback_principal(request: Request) -> DashboardPrincipal |
     users_cache = get_dashboard_users_cache()
     state = get_dashboard_session_store().get(request.cookies.get(DASHBOARD_SESSION_COOKIE))
     session_user = await _resolve_session_user(state, users_cache)
-    if state is None or session_user is None or not is_local_password_session(state):
+    if state is None or session_user is None:
         return None
     settings = await get_settings_cache().get()
-    if not local_login_admits(session_user, settings.local_login_policy):
+    if not admits_password_fallback(state, session_user, settings.local_login_policy):
         return None
     return _user_session_principal(request, session_user, state, settings=settings)
 
@@ -380,8 +380,7 @@ async def validate_dashboard_session(request: Request) -> DashboardPrincipal:
     has_password_fallback_session = (
         state is not None
         and session_user is not None
-        and is_local_password_session(state)
-        and local_login_admits(session_user, settings.local_login_policy)
+        and admits_password_fallback(state, session_user, settings.local_login_policy)
     )
     if get_dashboard_request_auth_mode() == DashboardAuthMode.TRUSTED_HEADER and not has_password_fallback_session:
         raise DashboardAuthError("Reverse proxy authentication is required", code="proxy_auth_required")
